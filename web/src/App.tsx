@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
-import { collection, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
+import { addDoc, collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, type Timestamp } from 'firebase/firestore'
 import { auth, db, firebaseConfigured } from './firebase'
 
 type Role = 'owner' | 'employee'
 type Profile = { displayName?: string; email?: string; role: Role; active: boolean }
+type Service = { id: string; name: string; unit: 'kg' | 'item'; price: number; durationHours: number; active: boolean }
+type Customer = { id: string; name: string; phone: string; notes?: string }
+type Order = { id: string; customerId?: string; customerName: string; serviceId?: string; serviceName: string; weightKg?: number; quantity?: number; total: number; status: string; paid?: boolean; notes?: string; createdAt?: Timestamp }
 type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Layanan' | 'Laporan' | 'Karyawan'
 const ownerPages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Layanan', 'Laporan', 'Karyawan']
 const employeePages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan']
@@ -60,7 +63,7 @@ function App() {
       <nav className="navigation" aria-label="Navigasi utama">{pages.map((item) => <button className={`nav-item ${activePage === item ? 'active' : ''}`} key={item} onClick={() => setPage(item)}><span className="nav-icon" aria-hidden="true">{icons[item]}</span><span>{item}</span></button>)}</nav>
       <div className="sidebar-bottom"><div className="help-card"><div className="help-bubble">?</div><strong>Butuh bantuan?</strong><span>Panduan penggunaan SmartLaundry</span><span className="help-soon">Hubungi owner outlet</span></div><button className="profile-button" onClick={() => { if (auth) void signOut(auth) }} title="Keluar"><span className="avatar">{(profile.displayName || roleLabel).slice(0, 2).toUpperCase()}</span><span className="profile-copy"><strong>{profile.displayName || roleLabel}</strong><small>{roleLabel} · Keluar</small></span><span className="more">↗</span></button></div>
     </aside>
-    <main className="main-area"><header className="topbar"><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{activePage}</strong></div><div className="top-actions"><div className="today-pill"><span className="calendar-icon">▦</span> {today}</div><span className="role-badge">{roleLabel}</span></div></header><div className="content">{activePage === 'Ringkasan' ? <Dashboard role={profile.role} name={profile.displayName || roleLabel} onPage={setPage} /> : activePage === 'Karyawan' && profile.role === 'owner' ? <EmployeeManagement /> : <EmptySection page={activePage} role={profile.role} />}</div></main>
+    <main className="main-area"><header className="topbar"><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{activePage}</strong></div><div className="top-actions"><div className="today-pill"><span className="calendar-icon">▦</span> {today}</div><span className="role-badge">{roleLabel}</span></div></header><div className="content">{activePage === 'Ringkasan' ? <Dashboard role={profile.role} name={profile.displayName || roleLabel} onPage={setPage} /> : activePage === 'Pesanan' ? <Orders role={profile.role} /> : activePage === 'Pelanggan' ? <Customers /> : activePage === 'Layanan' && profile.role === 'owner' ? <Services /> : activePage === 'Karyawan' && profile.role === 'owner' ? <EmployeeManagement /> : <EmptySection page={activePage} role={profile.role} />}</div></main>
   </div>
 }
 
@@ -87,6 +90,106 @@ function Dashboard({ role, name, onPage }: { role: Role; name: string; onPage: (
 }
 function Metric({ title, value, suffix, icon, tone, note }: { title: string; value: string; suffix: string; icon: string; tone: string; note: string }) { return <article className="metric-card"><div className={`metric-icon ${tone}`}>{icon}</div><span className="metric-title">{title}</span><div className="metric-value">{value} <small>{suffix}</small></div><div className="metric-note"><span className={`mini-dot ${tone}`}/>{note}</div></article> }
 function Workflow({ label, value, color, icon }: { label: string; value: string; color: string; icon: string }) { return <div className="workflow-row"><span className={`workflow-icon ${color}`}>{icon}</span><span className="workflow-label">{label}</span><div className="workflow-track"><i className={color}/></div><strong>{value}</strong></div> }
+
+const statusNames: Record<string, string> = { queued: 'Antrean', washing: 'Pencucian', drying: 'Pengeringan & setrika', ready: 'Siap diambil', completed: 'Selesai', cancelled: 'Dibatalkan' }
+const money = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value)
+function DataNotice({ text, error = false }: { text: string; error?: boolean }) { return <div className={`data-notice ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{text}</div> }
+
+function Services() {
+  const [items, setItems] = useState<Service[]>([])
+  const [name, setName] = useState('')
+  const [unit, setUnit] = useState<'kg' | 'item'>('kg')
+  const [price, setPrice] = useState('')
+  const [duration, setDuration] = useState('24')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('Memuat layanan…')
+  const [error, setError] = useState(false)
+  async function load() {
+    if (!db) return
+    try { const result = await getDocs(query(collection(db, 'services'), orderBy('name'))); setItems(result.docs.map(d => ({ id: d.id, ...d.data() } as Service))); setNotice(result.empty ? 'Belum ada layanan. Tambahkan layanan pertama untuk mulai menerima pesanan.' : ''); setError(false) }
+    catch { setNotice('Layanan gagal dimuat. Pastikan koneksi dan akses owner aktif.'); setError(true) }
+  }
+  useEffect(() => { void load() }, [])
+  async function save(event: React.FormEvent) {
+    event.preventDefault(); if (!db) return
+    const cleanName = name.trim(); const parsedPrice = Number(price); const parsedDuration = Number(duration)
+    if (!cleanName || !Number.isSafeInteger(parsedPrice) || parsedPrice < 0 || !Number.isSafeInteger(parsedDuration) || parsedDuration < 0) { setNotice('Isi nama, tarif, dan estimasi dengan nilai yang valid.'); setError(true); return }
+    setBusy(true); setNotice('')
+    try { await addDoc(collection(db, 'services'), { name: cleanName, unit, price: parsedPrice, durationHours: parsedDuration, active: true, updatedAt: serverTimestamp() }); setName(''); setPrice(''); setDuration('24'); await load() }
+    catch { setNotice('Layanan gagal disimpan. Periksa hak akses owner dan coba lagi.'); setError(true) }
+    finally { setBusy(false) }
+  }
+  async function toggle(item: Service) {
+    if (!db) return
+    setBusy(true)
+    try { await updateDoc(doc(db, 'services', item.id), { active: !item.active, updatedAt: serverTimestamp() }); await load() }
+    catch { setNotice('Status layanan gagal diubah.'); setError(true) }
+    finally { setBusy(false) }
+  }
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> PENGATURAN OUTLET</div><h1>Layanan & tarif</h1><p>Atur harga per kilogram atau per item sebelum pesanan dibuat.</p><form className="data-form service-form" onSubmit={save}><label>Nama layanan<input required maxLength={100} value={name} onChange={e => setName(e.target.value)} placeholder="Contoh: Cuci setrika reguler"/></label><label>Satuan<select value={unit} onChange={e => setUnit(e.target.value as 'kg' | 'item')}><option value="kg">Per kilogram</option><option value="item">Per item</option></select></label><label>Tarif (Rp)<input required min="0" max="100000000" step="1" type="number" value={price} onChange={e => setPrice(e.target.value)} placeholder="7000"/></label><label>Estimasi (jam)<input required min="0" max="720" step="1" type="number" value={duration} onChange={e => setDuration(e.target.value)}/></label><button className="primary-button" disabled={busy}>＋ Tambah layanan</button></form>{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{items.map(item => <article className="record-row" key={item.id}><div className="record-main"><strong>{item.name}</strong><span>{money(item.price)} / {item.unit === 'kg' ? 'kg' : 'item'} · estimasi {item.durationHours} jam</span></div><span className={`record-tag ${item.active ? 'good' : 'muted'}`}>{item.active ? 'Aktif' : 'Nonaktif'}</span><button className="secondary-button" disabled={busy} onClick={() => void toggle(item)}>{item.active ? 'Nonaktifkan' : 'Aktifkan'}</button></article>)}</div></section>
+}
+
+function Customers() {
+  const [items, setItems] = useState<Customer[]>([])
+  const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [notes, setNotes] = useState('')
+  const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('Memuat pelanggan…'); const [error, setError] = useState(false)
+  async function load() {
+    if (!db) return
+    try { const result = await getDocs(query(collection(db, 'customers'), orderBy('name'))); setItems(result.docs.map(d => ({ id: d.id, ...d.data() } as Customer))); setNotice(result.empty ? 'Belum ada pelanggan terdaftar.' : ''); setError(false) }
+    catch { setNotice('Pelanggan gagal dimuat. Periksa koneksi atau hak akses akun.'); setError(true) }
+  }
+  useEffect(() => { void load() }, [])
+  async function save(event: React.FormEvent) {
+    event.preventDefault(); if (!db) return
+    setBusy(true); setNotice('')
+    try { await addDoc(collection(db, 'customers'), { name: name.trim(), phone: phone.trim(), ...(notes.trim() ? { notes: notes.trim() } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp() }); setName(''); setPhone(''); setNotes(''); await load() }
+    catch { setNotice('Pelanggan gagal disimpan. Pastikan nama dan nomor telepon valid.'); setError(true) }
+    finally { setBusy(false) }
+  }
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> DATA OUTLET</div><h1>Pelanggan</h1><p>Simpan kontak pelanggan untuk mempercepat pembuatan dan pencarian pesanan.</p><form className="data-form customer-form" onSubmit={save}><label>Nama pelanggan<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder="Nama lengkap"/></label><label>Nomor telepon<input maxLength={30} value={phone} onChange={e => setPhone(e.target.value)} placeholder="08xxxxxxxxxx"/></label><label>Catatan singkat<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy}>＋ Simpan pelanggan</button></form>{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{items.map(item => <article className="record-row" key={item.id}><span className="avatar">{item.name.slice(0, 2).toUpperCase()}</span><div className="record-main"><strong>{item.name}</strong><span>{item.phone || 'Nomor telepon belum diisi'}{item.notes ? ` · ${item.notes}` : ''}</span></div></article>)}</div></section>
+}
+
+function Orders({ role }: { role: Role }) {
+  const [orders, setOrders] = useState<Order[]>([]); const [customers, setCustomers] = useState<Customer[]>([]); const [services, setServices] = useState<Service[]>([])
+  const [customerId, setCustomerId] = useState(''); const [serviceId, setServiceId] = useState(''); const [amount, setAmount] = useState('1'); const [notes, setNotes] = useState('')
+  const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('Memuat pesanan…'); const [error, setError] = useState(false)
+  async function load() {
+    if (!db) return
+    try {
+      const [orderResult, customerResult, serviceResult] = await Promise.all([getDocs(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(100))), getDocs(query(collection(db, 'customers'), orderBy('name'))), getDocs(query(collection(db, 'services'), orderBy('name')))])
+      setOrders(orderResult.docs.map(d => ({ id: d.id, ...d.data() } as Order))); setCustomers(customerResult.docs.map(d => ({ id: d.id, ...d.data() } as Customer))); setServices(serviceResult.docs.map(d => ({ id: d.id, ...d.data() } as Service)).filter(s => s.active)); setNotice(orderResult.empty ? 'Belum ada pesanan. Pilih pelanggan dan layanan untuk membuat order.' : ''); setError(false)
+    } catch { setNotice('Data pesanan gagal dimuat. Pastikan akun aktif dan indeks Firestore tersedia.'); setError(true) }
+  }
+  useEffect(() => { void load() }, [])
+  const selected = services.find(s => s.id === serviceId); const quantity = Number(amount); const total = selected && Number.isFinite(quantity) ? Math.round(selected.price * quantity) : 0
+  async function create(event: React.FormEvent) {
+    event.preventDefault(); if (!db || !auth?.currentUser) return
+    const customer = customers.find(c => c.id === customerId); const service = services.find(s => s.id === serviceId)
+    if (!customer || !service || !Number.isFinite(quantity) || quantity <= 0 || quantity > 10000 || (service.unit === 'item' && !Number.isInteger(quantity)) || total > 100000000) { setNotice('Pilih pelanggan dan layanan, lalu masukkan jumlah yang valid.'); setError(true); return }
+    setBusy(true); setNotice('')
+    try {
+      await addDoc(collection(db, 'orders'), { customerId: customer.id, customerName: customer.name, serviceId: service.id, serviceName: service.name, ...(service.unit === 'kg' ? { weightKg: quantity } : { quantity }), total, status: 'queued', notes: notes.trim(), paid: false, createdAt: serverTimestamp(), createdBy: auth.currentUser.uid })
+      setAmount('1'); setNotes(''); await load()
+    } catch { setNotice('Pesanan gagal disimpan. Pastikan layanan dan akun masih aktif.'); setError(true) }
+    finally { setBusy(false) }
+  }
+  async function changeStatus(order: Order, status: string) {
+    if (!db) return
+    setBusy(true)
+    try { await updateDoc(doc(db, 'orders', order.id), { status, updatedAt: serverTimestamp() }); await load() }
+    catch { setNotice('Status pesanan gagal diperbarui.'); setError(true) }
+    finally { setBusy(false) }
+  }
+  async function togglePaid(order: Order) {
+    if (!db) return
+    setBusy(true)
+    try { await updateDoc(doc(db, 'orders', order.id), { paid: !order.paid, updatedAt: serverTimestamp() }); await load() }
+    catch { setNotice('Status pembayaran gagal diperbarui.'); setError(true) }
+    finally { setBusy(false) }
+  }
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> OPERASIONAL OUTLET</div><h1>Pesanan</h1><p>Buat order baru dan perbarui tahap pengerjaan laundry.</p><form className="data-form order-form" onSubmit={create}><label>Pelanggan<select required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Pilih pelanggan</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Layanan<select required value={serviceId} onChange={e => setServiceId(e.target.value)}><option value="">Pilih layanan aktif</option>{services.map(s => <option key={s.id} value={s.id}>{s.name} · {money(s.price)}/{s.unit === 'kg' ? 'kg' : 'item'}</option>)}</select></label><label>{selected?.unit === 'item' ? 'Jumlah item' : 'Berat (kg)'}<input required min={selected?.unit === 'item' ? '1' : '0.1'} max="10000" step={selected?.unit === 'item' ? '1' : '0.1'} type="number" value={amount} onChange={e => setAmount(e.target.value)}/></label><label>Catatan<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy || !customers.length || !services.length}>＋ Buat pesanan · {money(total)}</button></form>{(!customers.length || !services.length) && <DataNotice text={!services.length ? 'Owner perlu menambahkan layanan aktif di menu Layanan.' : 'Tambahkan pelanggan terlebih dahulu di menu Pelanggan.'}/ >}{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{orders.map(order => <article className="order-row" key={order.id}><div className="record-main"><strong>{order.customerName} <span className="order-number">#{order.id.slice(0, 6).toUpperCase()}</span></strong><span>{order.serviceName} · {order.weightKg ?? order.quantity ?? 1} {order.weightKg !== undefined ? 'kg' : 'item'} · {money(order.total)}</span></div><select aria-label={`Status ${order.customerName}`} className={`status-select status-${order.status}`} disabled={busy} value={order.status} onChange={e => void changeStatus(order, e.target.value)}>{Object.entries(statusNames).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><span className={`record-tag ${order.paid ? 'good' : 'muted'}`}>{order.paid ? 'Lunas' : 'Belum lunas'}</span>{role === 'owner' && <button className="secondary-button" disabled={busy} onClick={() => void togglePaid(order)}>{order.paid ? 'Batalkan lunas' : 'Tandai lunas'}</button>}</article>)}</div></section>
+}
+
 function EmptySection({ page, role }: { page: Page; role: Role }) {
   const descriptions: Record<Page, string> = { Ringkasan: '', Pesanan: 'Buat pesanan dan pantau status cucian outlet.', Pelanggan: 'Simpan kontak dan riwayat transaksi pelanggan.', Layanan: 'Atur jenis layanan, tarif, dan estimasi selesai.', Laporan: 'Pantau pendapatan, pembayaran, dan aktivitas outlet.', Karyawan: 'Kelola akun kerja dan akses karyawan outlet.' }
   const ownerOnly = ['Layanan', 'Laporan', 'Karyawan'].includes(page)

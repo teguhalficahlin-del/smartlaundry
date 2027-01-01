@@ -28,28 +28,42 @@ function App() {
   const [profileError, setProfileError] = useState('')
   const [page, setPage] = useState<Page>('Ringkasan')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [exitHint, setExitHint] = useState(false)
   useEffect(() => {
     const currentState = window.history.state
     if (currentState?.smartLaundry) {
       if (isPage(currentState.page)) setPage(currentState.page)
       setMobileMenuOpen(currentState.mobileMenuOpen === true)
+      if (currentState.page === 'Ringkasan' && currentState.rootGuard !== true) {
+        window.history.replaceState({ ...currentState, smartLaundry: true, rootEntry: true, rootGuard: false }, '', window.location.href)
+        window.history.pushState({ ...currentState, smartLaundry: true, rootEntry: false, rootGuard: true, page: 'Ringkasan', mobileMenuOpen: false }, '', window.location.href)
+      }
     } else {
-      window.history.replaceState({ smartLaundry: true, page: 'Ringkasan', mobileMenuOpen: false }, '', window.location.href)
+      const rootEntry = { smartLaundry: true, page: 'Ringkasan' as Page, mobileMenuOpen: false, rootEntry: true, rootGuard: false }
+      window.history.replaceState(rootEntry, '', window.location.href)
+      window.history.pushState({ ...rootEntry, rootEntry: false, rootGuard: true }, '', window.location.href)
     }
 
     function restorePreviousView(event: PopStateEvent) {
       const state = event.state
       setPage(state?.smartLaundry && isPage(state.page) ? state.page : 'Ringkasan')
       setMobileMenuOpen(state?.smartLaundry && state.mobileMenuOpen === true)
+      setExitHint(state?.smartLaundry && state.rootEntry === true)
     }
     window.addEventListener('popstate', restorePreviousView)
     return () => window.removeEventListener('popstate', restorePreviousView)
   }, [])
+  useEffect(() => {
+    if (!exitHint) return
+    const timeout = window.setTimeout(() => setExitHint(false), 2600)
+    return () => window.clearTimeout(timeout)
+  }, [exitHint])
 
   function navigateToPage(nextPage: Page) {
     setPage(nextPage)
     setMobileMenuOpen(false)
-    const nextState = { smartLaundry: true, page: nextPage, mobileMenuOpen: false }
+    setExitHint(false)
+    const nextState = { smartLaundry: true, page: nextPage, mobileMenuOpen: false, rootEntry: false, rootGuard: false }
     if (window.history.state?.smartLaundry && window.history.state.mobileMenuOpen) {
       window.history.replaceState(nextState, '', window.location.href)
     } else if (window.history.state?.page !== nextPage || !window.history.state?.smartLaundry) {
@@ -125,6 +139,7 @@ function App() {
       {mobilePrimaryPages.map((item) => <button key={item} className={`mobile-nav-item ${activePage === item ? 'active' : ''}`} aria-current={activePage === item ? 'page' : undefined} onClick={() => navigateToPage(item)}><span className="mobile-nav-icon" aria-hidden="true">{icons[item]}</span><span>{item}</span></button>)}
       <button className={`mobile-nav-item ${mobileMenuOpen || moreIsActive ? 'active' : ''}`} aria-expanded={mobileMenuOpen} aria-haspopup="dialog" onClick={openMobileMenu}><span className="mobile-nav-icon" aria-hidden="true">•••</span><span>Lainnya</span></button>
     </nav>
+    {exitHint && <div className="back-exit-hint" role="status" aria-live="polite">Tekan kembali sekali lagi untuk keluar</div>}
     {mobileMenuOpen && <div className="mobile-menu-backdrop" onClick={closeMobileMenu}><section className="mobile-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title" onClick={(event) => event.stopPropagation()}><div className="mobile-menu-handle"/><header><div><span className="eyebrow">MENU {roleLabel.toUpperCase()}</span><h2 id="mobile-menu-title">Lainnya</h2></div><button className="mobile-menu-close" aria-label="Tutup menu" onClick={closeMobileMenu}>×</button></header><div className="mobile-menu-grid">{mobileMorePages.map((item) => <button key={item} className={activePage === item ? 'active' : ''} onClick={() => navigateToPage(item)}><span className="mobile-nav-icon" aria-hidden="true">{icons[item]}</span><span>{item}</span></button>)}</div><button className="mobile-menu-logout" onClick={() => { if (auth) void signOut(auth) }}>Keluar dari SmartLaundry <span aria-hidden="true">↗</span></button></section></div>}
   </div>
 }

@@ -28,7 +28,7 @@ export function Dashboard({ role, name, onPage }: { role: Role; name: string; on
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     if (!db) return
-    return onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(500)), result => {
+    return onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc')), result => {
       setOrders(result.docs.map(item => ({ id: item.id, ...item.data() } as Order)))
       setNotice(''); setFailed(false)
     }, () => { setNotice('Data Ringkasan gagal dimuat. Periksa koneksi dan akses Firestore.'); setFailed(true) })
@@ -41,7 +41,9 @@ export function Dashboard({ role, name, onPage }: { role: Role; name: string; on
   }, [owner])
   useEffect(() => {
     if (!db) return
-    return onSnapshot(query(collection(db, 'expenses'), orderBy('createdAt', 'desc'), limit(500)), result => setExpenses(result.docs.map(item => ({ id: item.id, ...item.data() } as Expense))), () => { setNotice('Data pengeluaran gagal dimuat. Periksa koneksi dan akses Firestore.'); setFailed(true) })
+    const start = new Date(); start.setHours(0, 0, 0, 0)
+    const end = new Date(start); end.setDate(end.getDate() + 1)
+    return onSnapshot(query(collection(db, 'expenses'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end))), result => setExpenses(result.docs.map(item => ({ id: item.id, ...item.data() } as Expense))), () => { setNotice('Data pengeluaran gagal dimuat. Periksa koneksi dan akses Firestore.'); setFailed(true) })
   }, [])
   useEffect(() => {
     if (!db) return

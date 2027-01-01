@@ -112,8 +112,8 @@ function Dashboard({ role, name, onPage }: { role: Role; name: string; onPage: (
   }, [])
   const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0)
   const todayOrders = orders.filter(order => (order.createdAt?.toDate().getTime() || 0) >= todayStart.getTime())
-  const processing = orders.filter(order => !['ready','completed','cancelled'].includes(order.status) && (order.workflowSteps ? order.status !== order.workflowSteps[0] : !['queued'].includes(order.status))).length
-  const ready = orders.filter(order => (order.workflowSteps?.at(-1) || 'ready') === order.status && order.status !== 'completed').length
+  const processing = orders.filter(order => order.workflowSteps?.length ? order.status !== order.workflowSteps[0] && order.status !== order.workflowSteps[order.workflowSteps.length - 1] && !['completed','cancelled'].includes(order.status) : ['washing','drying'].includes(order.status)).length
+  const ready = orders.filter(order => (order.workflowSteps?.[order.workflowSteps.length - 1] || 'ready') === order.status && (!order.workflowSteps?.length || !['completed','cancelled'].includes(order.status))).length
   const incomeOrders = new Map([...orders, ...paymentsToday].filter(order => order.paid && (((order.paidAt || order.createdAt)?.toDate().getTime() || 0) >= todayStart.getTime())).map(order => [order.id, order]))
   const income = [...incomeOrders.values()].reduce((total, order) => total + order.total, 0)
   const todayExpenses = expenses.filter(item => (item.createdAt?.toDate().getTime() || 0) >= todayStart.getTime())

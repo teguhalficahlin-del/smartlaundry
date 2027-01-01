@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { addDoc, collection, deleteField, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc, where, writeBatch, type Timestamp as FirestoreTimestamp } from 'firebase/firestore'
 import { app, auth } from './firebase'
 import { getFirestore } from 'firebase/firestore'
@@ -101,6 +101,7 @@ export function Customers({ actorName }: { actorName: string }) {
   const [name, setName] = useState(''); const [phone, setPhone] = useState(''); const [notes, setNotes] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('Memuat pelanggan…'); const [error, setError] = useState(false)
+  const savingRef = useRef(false)
   async function load() {
     if (!db) return
     try { const result = await getDocs(query(collection(db, 'customers'), orderBy('name'))); setItems(result.docs.map(d => ({ id: d.id, ...d.data() } as Customer))); setNotice(result.empty ? 'Belum ada pelanggan terdaftar.' : ''); setError(false) }
@@ -109,11 +110,12 @@ export function Customers({ actorName }: { actorName: string }) {
   useEffect(() => { void load() }, [])
   async function save(event: React.FormEvent) {
     event.preventDefault(); if (!db) return
+    if (savingRef.current) return
     const cleanName = name.trim(); const cleanPhone = phone.trim(); const cleanNotes = notes.trim()
     if (!cleanName || cleanName.length > 120 || cleanPhone.length > 30 || cleanNotes.length > 500) { setNotice('Periksa kembali nama, nomor telepon, dan catatan pelanggan.'); setError(true); return }
     const previous = editingId ? items.find(item => item.id === editingId) : undefined
     if (previous && previous.name === cleanName && (previous.phone || '') === cleanPhone && (previous.notes || '') === cleanNotes) { setNotice('Tidak ada perubahan untuk disimpan.'); setError(false); return }
-    setBusy(true); setNotice('')
+    savingRef.current = true; setBusy(true); setNotice('')
     try {
       const customerData = { name: cleanName, phone: cleanPhone, notes: cleanNotes, updatedAt: serverTimestamp() }
       if (editingId && auth?.currentUser) {
@@ -125,7 +127,7 @@ export function Customers({ actorName }: { actorName: string }) {
       setName(''); setPhone(''); setNotes(''); setEditingId(null); await load()
     }
     catch { setNotice('Pelanggan gagal disimpan. Pastikan nama dan nomor telepon valid.'); setError(true) }
-    finally { setBusy(false) }
+    finally { savingRef.current = false; setBusy(false) }
   }
   function beginEdit(item: Customer) { setEditingId(item.id); setName(item.name); setPhone(item.phone || ''); setNotes(item.notes || ''); setNotice(''); setError(false) }
   function cancelEdit() { setEditingId(null); setName(''); setPhone(''); setNotes(''); setNotice('') }
@@ -137,6 +139,7 @@ export function Orders({ actorName }: { actorName: string }) {
   const [customerId, setCustomerId] = useState(''); const [serviceId, setServiceId] = useState(''); const [amount, setAmount] = useState('1'); const [notes, setNotes] = useState('')
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null); const [editCustomerId, setEditCustomerId] = useState(''); const [editAmount, setEditAmount] = useState('1'); const [editNotes, setEditNotes] = useState('')
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('Memuat pesanan…'); const [error, setError] = useState(false)
+  const savingRef = useRef(false)
   async function load() {
     if (!db) return
     try {
@@ -148,9 +151,10 @@ export function Orders({ actorName }: { actorName: string }) {
   const selected = services.find(s => s.id === serviceId && s.active); const quantity = Number(amount); const total = selected && Number.isFinite(quantity) ? Math.round(selected.price * quantity) : 0
   async function create(event: React.FormEvent) {
     event.preventDefault(); if (!db || !auth?.currentUser) return
+    if (savingRef.current) return
     const customer = customers.find(c => c.id === customerId); const service = services.find(s => s.id === serviceId)
     if (!customer || !service || !Number.isFinite(quantity) || quantity <= 0 || quantity > 10000 || (['item','pasang'].includes(service.unit.toLowerCase()) && !Number.isInteger(quantity)) || total > 100000000) { setNotice('Pilih pelanggan dan layanan, lalu masukkan jumlah yang valid.'); setError(true); return }
-    setBusy(true); setNotice('')
+    savingRef.current = true; setBusy(true); setNotice('')
     try {
       const batch = writeBatch(db)
       const orderRef = doc(collection(db, 'orders'))
@@ -161,11 +165,12 @@ export function Orders({ actorName }: { actorName: string }) {
       await batch.commit()
       setAmount('1'); setNotes(''); await load()
     } catch { setNotice('Pesanan gagal disimpan. Pastikan layanan dan akun masih aktif.'); setError(true) }
-    finally { setBusy(false) }
+    finally { savingRef.current = false; setBusy(false) }
   }
   async function changeStatus(order: Order, status: string) {
     if (!db) return
-    setBusy(true)
+    if (savingRef.current) return
+    savingRef.current = true; setBusy(true)
     try {
       if (!auth?.currentUser) throw new Error('Sesi berakhir')
       const batch = writeBatch(db)
@@ -174,11 +179,12 @@ export function Orders({ actorName }: { actorName: string }) {
       await batch.commit(); await load()
     }
     catch { setNotice('Status pesanan gagal diperbarui.'); setError(true) }
-    finally { setBusy(false) }
+    finally { savingRef.current = false; setBusy(false) }
   }
   async function togglePaid(order: Order) {
     if (!db) return
-    setBusy(true)
+    if (savingRef.current) return
+    savingRef.current = true; setBusy(true)
     try {
       if (!auth?.currentUser) throw new Error('Sesi berakhir')
       const paid = !order.paid
@@ -188,26 +194,27 @@ export function Orders({ actorName }: { actorName: string }) {
       await batch.commit(); await load()
     }
     catch { setNotice('Status pembayaran gagal diperbarui.'); setError(true) }
-    finally { setBusy(false) }
+    finally { savingRef.current = false; setBusy(false) }
   }
   function beginEditOrder(order: Order) { setEditingOrderId(order.id); setEditCustomerId(order.customerId || customers.find(c => c.name === order.customerName)?.id || ''); setEditAmount(String(order.weightKg ?? order.quantity ?? 1)); setEditNotes(order.notes || ''); setNotice(''); setError(false) }
   function cancelEditOrder() { setEditingOrderId(null); setEditCustomerId(''); setEditAmount('1'); setEditNotes('') }
   async function saveOrderEdit(event: React.FormEvent, order: Order) {
     event.preventDefault(); if (!db || !auth?.currentUser) return
+    if (savingRef.current) return
     const customer = customers.find(c => c.id === editCustomerId); const service = services.find(s => s.id === order.serviceId)
     const parsedAmount = Number(editAmount); const unit = service?.unit || (order.weightKg !== undefined ? 'kg' : 'item')
     if (!customer || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > 10000 || (['item','pasang'].includes(unit.toLowerCase()) && !Number.isInteger(parsedAmount)) || editNotes.trim().length > 500) { setNotice('Periksa pelanggan, jumlah, dan catatan pesanan.'); setError(true); return }
     const nextTotal = service ? Math.round(service.price * parsedAmount) : order.total
     if (!Number.isSafeInteger(nextTotal) || nextTotal < 0 || nextTotal > 100000000) { setNotice('Total pesanan di luar batas yang diperbolehkan.'); setError(true); return }
     if (customer.id === (order.customerId || customers.find(c => c.name === order.customerName)?.id) && parsedAmount === Number(order.weightKg ?? order.quantity ?? 1) && nextTotal === order.total && editNotes.trim() === (order.notes || '')) { setNotice('Tidak ada perubahan untuk disimpan.'); setError(false); return }
-    setBusy(true); setNotice('')
+    savingRef.current = true; setBusy(true); setNotice('')
     try {
       const batch = writeBatch(db)
       batch.update(doc(db, 'orders', order.id), { customerId: customer.id, customerName: customer.name, ...(unit === 'kg' ? { weightKg: parsedAmount, quantity: deleteField() } : { quantity: parsedAmount, weightKg: deleteField() }), total: nextTotal, notes: editNotes.trim(), updatedAt: serverTimestamp() })
       batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'order_updated', orderId: order.id, customerName: customer.name, detail: 'Memperbarui detail pesanan', createdAt: serverTimestamp() })
       await batch.commit(); cancelEditOrder(); await load()
     } catch { setNotice('Detail pesanan gagal diperbarui. Pastikan hak akses dan aturan Firestore tersedia.'); setError(true) }
-    finally { setBusy(false) }
+    finally { savingRef.current = false; setBusy(false) }
   }
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> OPERASIONAL OUTLET</div><h1>Pesanan</h1><p>Buat order baru dan perbarui tahap pengerjaan laundry.</p><form className="data-form order-form" onSubmit={create}><label>Pelanggan<select required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Pilih pelanggan</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Layanan<select required value={serviceId} onChange={e => setServiceId(e.target.value)}><option value="">Pilih layanan aktif</option>{services.filter(s => s.active).map(s => <option key={s.id} value={s.id}>{s.name} · {money(s.price)}/{s.unit}</option>)}</select></label><label>Jumlah ({selected?.unit || 'unit'})<input required min="0.01" max="10000" step={selected?.unit === 'item' || selected?.unit === 'pasang' ? '1' : '0.01'} type="number" value={amount} onChange={e => setAmount(e.target.value)}/></label><label>Catatan<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy || !customers.length || !services.some(s => s.active)}>＋ Buat pesanan · {money(total)}</button></form>{(!customers.length || !services.some(s => s.active)) && <DataNotice text={!services.some(s => s.active) ? 'Owner perlu menambahkan layanan aktif di menu Layanan.' : 'Tambahkan pelanggan terlebih dahulu di menu Pelanggan.'}/ >}{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{orders.map(order => <article className="order-row" key={order.id}><div className="record-main"><strong>{order.customerName} <span className="order-number">#{order.id.slice(0, 6).toUpperCase()}</span></strong><span>{order.serviceName} · {order.weightKg ?? order.quantity ?? 1} {order.serviceUnit || (order.weightKg !== undefined ? 'kg' : 'item')} · {money(order.total)}</span></div><select aria-label={`Status ${order.customerName}`} className={`status-select status-${order.status}`} disabled={busy} value={order.status} onChange={e => void changeStatus(order, e.target.value)}>{(order.workflowSteps?.length ? order.workflowSteps.map(step => [step, step] as [string,string]) : Object.entries(statusNames)).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><span className={`record-tag ${order.paid ? 'good' : 'muted'}`}>{order.paid ? 'Lunas' : 'Belum lunas'}</span><button className="secondary-button" disabled={busy} onClick={() => void togglePaid(order)}>{order.paid ? 'Batalkan lunas' : 'Tandai lunas'}</button><button className="secondary-button" disabled={busy} onClick={() => beginEditOrder(order)}>Edit detail</button>{editingOrderId === order.id && <form className="data-form order-form" onSubmit={event => void saveOrderEdit(event, order)}><label>Pelanggan<select required value={editCustomerId} onChange={e => setEditCustomerId(e.target.value)}>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Jumlah ({order.serviceUnit || (order.weightKg !== undefined ? 'kg' : 'item')})<input required min="0.01" max="10000" step={order.serviceUnit === 'item' || order.serviceUnit === 'pasang' ? '1' : '0.01'} type="number" value={editAmount} onChange={e => setEditAmount(e.target.value)}/></label><label>Catatan pesanan<input maxLength={500} value={editNotes} onChange={e => setEditNotes(e.target.value)} placeholder="Opsional"/></label><div><strong>Total baru {money(Math.round((services.find(s => s.id === order.serviceId)?.price || 0) * Number(editAmount)))}</strong></div><button className="primary-button" disabled={busy}>Simpan perubahan</button><button type="button" className="secondary-button" disabled={busy} onClick={cancelEditOrder}>Batal edit</button></form>}</article>)}</div></section>
 }
@@ -224,7 +231,15 @@ export function TeamActivity() {
       setError(false)
     }, () => { setNotice('Aktivitas gagal dimuat. Periksa koneksi atau aturan akses Firestore.'); setError(true) })
   }, [])
-  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> PEMANTAUAN OUTLET</div><h1>Tim & Aktivitas</h1><p>Catatan realtime tentang siapa mengerjakan apa di outlet.</p><div className="activity-live-note"><span className="live-dot"/> Aktivitas terbaru tersinkron realtime · menampilkan hingga 100 kejadian</div>{notice && <DataNotice text={notice} error={error}/>}<div className="activity-list">{items.map(item => <article className="activity-row" key={item.id}><span className="avatar">{item.actorName.slice(0,2).toUpperCase()}</span><div className="activity-copy"><strong>{item.actorName}</strong><span>{item.detail}</span><small>{item.action === 'expense_created' ? `Pengeluaran · Referensi #${item.expenseId?.slice(0,6).toUpperCase()}` : item.action === 'customer_updated' ? `Pelanggan · Referensi #${item.customerId?.slice(0,6).toUpperCase()}` : `${item.customerName} · Pesanan #${item.orderId?.slice(0,6).toUpperCase()}`}</small></div><time>{item.createdAt ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(item.createdAt.toDate()) : 'Baru saja'}</time></article>)}</div></section>
+  const visibleItems = items.filter((item, index, all) => {
+    const timestamp = item.createdAt ? `${item.createdAt.seconds}.${item.createdAt.nanoseconds}` : 'pending'
+    const signature = JSON.stringify([item.actorUid, item.action, item.orderId, item.expenseId, item.customerId, item.detail, timestamp])
+    return all.findIndex(candidate => {
+      const candidateTimestamp = candidate.createdAt ? `${candidate.createdAt.seconds}.${candidate.createdAt.nanoseconds}` : 'pending'
+      return JSON.stringify([candidate.actorUid, candidate.action, candidate.orderId, candidate.expenseId, candidate.customerId, candidate.detail, candidateTimestamp]) === signature
+    }) === index
+  })
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> PEMANTAUAN OUTLET</div><h1>Tim & Aktivitas</h1><p>Catatan realtime tentang siapa mengerjakan apa di outlet.</p><div className="activity-live-note"><span className="live-dot"/> Aktivitas terbaru tersinkron realtime · menampilkan hingga 100 kejadian</div>{notice && <DataNotice text={notice} error={error}/>}<div className="activity-list">{visibleItems.map(item => <article className="activity-row" key={item.id}><span className="avatar">{item.actorName.slice(0,2).toUpperCase()}</span><div className="activity-copy"><strong>{item.actorName}</strong><span>{item.detail}</span><small>{item.action === 'expense_created' ? `Pengeluaran · Referensi #${item.expenseId?.slice(0,6).toUpperCase()}` : item.action === 'customer_updated' ? `Pelanggan · Referensi #${item.customerId?.slice(0,6).toUpperCase()}` : `${item.customerName} · Pesanan #${item.orderId?.slice(0,6).toUpperCase()}`}</small></div><time>{item.createdAt ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(item.createdAt.toDate()) : 'Baru saja'}</time></article>)}</div></section>
 }
 
 const expenseCategories = ['Gas', 'Listrik', 'Air', 'Deterjen & bahan', 'Perawatan alat', 'Transportasi', 'Lainnya']
@@ -234,6 +249,7 @@ export function Expenses({ actorName }: { actorName: string }) {
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
   const [busy, setBusy] = useState(false)
+  const savingRef = useRef(false)
   const [notice, setNotice] = useState('Memuat pengeluaran…')
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -246,11 +262,12 @@ export function Expenses({ actorName }: { actorName: string }) {
   async function save(event: React.FormEvent) {
     event.preventDefault()
     if (!db || !auth?.currentUser) return
+    if (savingRef.current) return
     const parsed = Number(amount); const cleanDescription = description.trim()
     if (!expenseCategories.includes(category) || !Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 100000000 || !cleanDescription) {
       setNotice('Isi kategori, keterangan, dan jumlah pengeluaran dengan benar.'); setError(true); return
     }
-    setBusy(true); setNotice('')
+    savingRef.current = true; setBusy(true); setNotice('')
     try {
       const batch = writeBatch(db)
       const expenseRef = doc(collection(db, 'expenses'))
@@ -259,7 +276,7 @@ export function Expenses({ actorName }: { actorName: string }) {
       await batch.commit()
       setDescription(''); setAmount(''); setNotice('Pengeluaran berhasil dicatat.'); setError(false)
     } catch { setNotice('Pengeluaran gagal disimpan. Pastikan akun aktif dan coba lagi.'); setError(true) }
-    finally { setBusy(false) }
+    finally { savingRef.current = false; setBusy(false) }
   }
   const total = items.reduce((sum, item) => sum + item.amount, 0)
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> KEUANGAN OUTLET</div><h1>Pengeluaran</h1><p>Catat pembelian dan biaya operasional. Setiap catatan menyimpan akun pencatat dan waktu secara otomatis.</p><form className="data-form expense-form" onSubmit={save}><label>Kategori<select value={category} onChange={event => setCategory(event.target.value)}>{expenseCategories.map(item => <option key={item}>{item}</option>)}</select></label><label>Keterangan<input required maxLength={160} value={description} onChange={event => setDescription(event.target.value)} placeholder="Contoh: Isi ulang gas untuk pengering"/></label><label>Jumlah (Rp)<input required min="1" max="100000000" step="1" type="number" value={amount} onChange={event => setAmount(event.target.value)} placeholder="150000"/></label><button className="primary-button" disabled={busy}>＋ Simpan pengeluaran</button></form><div className="activity-live-note"><span className="live-dot"/> Total tercatat {money(total)} · daftar diperbarui realtime</div>{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{items.map(item => <article className="record-row expense-row" key={item.id}><span className="expense-icon">↘</span><div className="record-main"><strong>{item.category} · {item.description}</strong><span>Dicatat oleh {item.actorName} · {item.createdAt ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(item.createdAt.toDate()) : 'Baru saja'}</span></div><strong className="expense-amount">− {money(item.amount)}</strong></article>)}</div></section>

@@ -232,10 +232,10 @@ export function TeamActivity() {
     }, () => { setNotice('Aktivitas gagal dimuat. Periksa koneksi atau aturan akses Firestore.'); setError(true) })
   }, [])
   const visibleItems = items.filter((item, index, all) => {
-    const timestamp = item.createdAt ? `${item.createdAt.seconds}.${item.createdAt.nanoseconds}` : 'pending'
+    const timestamp = item.createdAt ? Math.floor(item.createdAt.toMillis() / 60_000) : 'pending'
     const signature = JSON.stringify([item.actorUid, item.action, item.orderId, item.expenseId, item.customerId, item.detail, timestamp])
     return all.findIndex(candidate => {
-      const candidateTimestamp = candidate.createdAt ? `${candidate.createdAt.seconds}.${candidate.createdAt.nanoseconds}` : 'pending'
+      const candidateTimestamp = candidate.createdAt ? Math.floor(candidate.createdAt.toMillis() / 60_000) : 'pending'
       return JSON.stringify([candidate.actorUid, candidate.action, candidate.orderId, candidate.expenseId, candidate.customerId, candidate.detail, candidateTimestamp]) === signature
     }) === index
   })

@@ -16,6 +16,21 @@ service cloud.firestore {
     && request.resource.data.email == request.auth.token.email && request.resource.data.role == 'employee'
     && request.resource.data.active == false && request.resource.data.createdAt is timestamp;
   }
+  function validOrder(d) {
+   return d.keys().hasOnly(['customerId','customerName','serviceId','serviceName','weightKg','quantity','total','status','notes','createdAt','createdBy','dueAt','paid','updatedAt'])
+    && d.keys().hasAll(['customerId','customerName','serviceId','serviceName','total','status','createdAt','createdBy'])
+    && d.customerId is string && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
+    && d.serviceId is string && d.serviceName is string && d.serviceName.size() > 0 && d.serviceName.size() <= 100
+    && d.total is int && d.total >= 0 && d.total <= 100000000
+    && d.status in ['queued','washing','drying','ready','completed','cancelled']
+    && d.createdAt is timestamp && d.createdBy is string
+    && (!('weightKg' in d) || (d.weightKg is number && d.weightKg > 0 && d.weightKg <= 10000))
+    && (!('quantity' in d) || (d.quantity is int && d.quantity > 0 && d.quantity <= 10000))
+    && (!('dueAt' in d) || d.dueAt is timestamp)
+    && (!('updatedAt' in d) || d.updatedAt is timestamp)
+    && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
+    && (!('paid' in d) || d.paid is bool);
+  }
   match /users/{uid} {
    allow read: if signedIn() && (request.auth.uid == uid || owner());
    allow create: if (owner() && valid(request.resource.data)) || pending(uid);
@@ -41,20 +56,11 @@ service cloud.firestore {
   }
   match /orders/{id} {
    allow read: if staff();
-   allow create: if staff() && request.resource.data.keys().hasOnly(['customerId','customerName','serviceId','serviceName','weightKg','quantity','total','status','notes','createdAt','createdBy','dueAt','paid'])
-    && request.resource.data.keys().hasAll(['customerName','serviceName','total','status','createdAt','createdBy'])
-    && request.resource.data.customerName is string && request.resource.data.customerName.size() <= 120
-    && request.resource.data.serviceName is string && request.resource.data.serviceName.size() <= 100
-    && request.resource.data.total is int && request.resource.data.total >= 0 && request.resource.data.total <= 100000000
-    && request.resource.data.status in ['queued','washing','drying','ready','completed','cancelled'] && request.resource.data.createdBy == request.auth.uid
-    && (!('notes' in request.resource.data) || (request.resource.data.notes is string && request.resource.data.notes.size() <= 500))
-    && (!('paid' in request.resource.data) || request.resource.data.paid is bool);
-   allow update: if staff() && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','notes','updatedAt']))
+   allow create: if staff() && validOrder(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
+   allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','notes','updatedAt']))
     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','notes','dueAt','weightKg','quantity','total','updatedAt'])
-    && request.resource.data.status in ['queued','washing','drying','ready','completed','cancelled']
-    && request.resource.data.total is int && request.resource.data.total >= 0 && request.resource.data.total <= 100000000
-    && (!('paid' in request.resource.data) || request.resource.data.paid is bool)
-    && (!('notes' in request.resource.data) || (request.resource.data.notes is string && request.resource.data.notes.size() <= 500));
+    && request.resource.data.createdBy == resource.data.createdBy
+    && request.resource.data.createdAt == resource.data.createdAt;
    allow delete: if owner();
   }
   match /{document=**} { allow read, write: if false; }

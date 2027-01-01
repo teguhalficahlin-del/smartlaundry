@@ -204,8 +204,9 @@ function EmployeeManagement() {
     if (!db) return
     try {
       const result = await getDocs(collection(db, 'users'))
-      setStaff(result.docs.map(item => ({ id: item.id, displayName: item.data().displayName || 'Karyawan', email: item.data().email || '', active: item.data().active === true, role: item.data().role })))
-      setMessage(result.empty ? 'Belum ada akun yang mengajukan akses.' : '')
+      const loaded = result.docs.map(item => ({ id: item.id, displayName: item.data().displayName || 'Karyawan', email: item.data().email || '', active: item.data().active === true, role: item.data().role }))
+      setStaff(loaded)
+      setMessage(loaded.some(person => person.role === 'employee') ? '' : 'Belum ada akun karyawan yang mengajukan akses.')
     } catch { setMessage('Daftar akun gagal dimuat. Pastikan Anda masuk sebagai owner.') }
   }
   useEffect(() => { void loadStaff() }, [])
@@ -216,7 +217,7 @@ function EmployeeManagement() {
     catch { setMessage('Perubahan gagal disimpan.') }
     finally { setBusyId('') }
   }
-  const employees = staff.filter(person => person.email)
+  const employees = staff.filter(person => person.email && person.role === 'employee')
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> AKSES OUTLET</div><h1>Persetujuan karyawan</h1><p>Akun Google baru harus disetujui sebelum dapat melihat data outlet.</p><div className="staff-card">{message && <div className="staff-message">{message}</div>}{employees.map(person => <article className="staff-row" key={person.id}><span className="avatar">{person.displayName.slice(0,2).toUpperCase()}</span><div className="staff-identity"><strong>{person.displayName}</strong><small>{person.email}</small></div><span className={`staff-status ${person.active ? 'approved' : 'pending'}`}>{person.active ? 'Disetujui' : 'Menunggu'}</span>{person.role !== 'owner' && <button className="secondary-button" disabled={busyId === person.id} onClick={() => void setApproval(person.id, !person.active)}>{person.active ? 'Nonaktifkan' : 'Setujui'}</button>}</article>)}</div></section>
 }
 

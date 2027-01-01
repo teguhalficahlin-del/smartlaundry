@@ -20,15 +20,17 @@ service cloud.firestore {
     && request.resource.data.active == false && request.resource.data.createdAt is timestamp;
   }
   function validOrder(d) {
-   return d.keys().hasOnly(['customerId','customerName','serviceId','serviceName','weightKg','quantity','total','status','notes','createdAt','createdBy','dueAt','paid','paidAt','paidBy','updatedAt'])
+   return d.keys().hasOnly(['customerId','customerName','serviceId','serviceName','serviceUnit','workflowSteps','weightKg','quantity','total','status','notes','createdAt','createdBy','dueAt','paid','paidAt','paidBy','updatedAt'])
     && d.keys().hasAll(['customerId','customerName','serviceId','serviceName','total','status','createdAt','createdBy'])
     && d.customerId is string && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
     && d.serviceId is string && d.serviceName is string && d.serviceName.size() > 0 && d.serviceName.size() <= 100
     && d.total is int && d.total >= 0 && d.total <= 100000000
-    && d.status in ['queued','washing','drying','ready','completed','cancelled']
+    && (d.status in ['queued','washing','drying','ready','completed','cancelled'] || (('workflowSteps' in d) && d.status in d.workflowSteps))
+    && (!('serviceUnit' in d) || (d.serviceUnit is string && d.serviceUnit.size() > 0 && d.serviceUnit.size() <= 30))
+    && (!('workflowSteps' in d) || (d.workflowSteps is list && d.workflowSteps.size() >= 2 && d.workflowSteps.size() <= 12 && d.status in d.workflowSteps))
     && d.createdAt is timestamp && d.createdBy is string
     && (!('weightKg' in d) || (d.weightKg is number && d.weightKg > 0 && d.weightKg <= 10000))
-    && (!('quantity' in d) || (d.quantity is int && d.quantity > 0 && d.quantity <= 10000))
+    && (!('quantity' in d) || (d.quantity is number && d.quantity > 0 && d.quantity <= 10000))
     && (!('dueAt' in d) || d.dueAt is timestamp)
     && (!('updatedAt' in d) || d.updatedAt is timestamp)
     && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
@@ -42,8 +44,8 @@ service cloud.firestore {
    return exists(servicePath)
     && ((get(servicePath).data.unit == 'kg' && ('weightKg' in d)
          && d.total == math.round(get(servicePath).data.price * d.weightKg))
-     || (get(servicePath).data.unit == 'item' && ('quantity' in d)
-         && d.total == get(servicePath).data.price * d.quantity));
+     || (get(servicePath).data.unit != 'kg' && ('quantity' in d)
+         && d.total == math.round(get(servicePath).data.price * d.quantity)));
   }
   function validExpense(d) {
    return d.keys().hasOnly(['category','description','amount','actorUid','actorName','createdAt'])
@@ -70,7 +72,9 @@ service cloud.firestore {
          && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.customerName == d.customerName
          && ((d.action == 'order_created' && !exists(/databases/$(database)/documents/orders/$(d.orderId))
               && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.createdBy == d.actorUid
-              && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued')
+              && (getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued'
+                  || (('workflowSteps' in getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data)
+                      && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.workflowSteps[0])))
           || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
               && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
           || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
@@ -98,11 +102,13 @@ service cloud.firestore {
   }
   match /services/{id} {
    allow read: if staff();
-   allow create, update: if owner() && request.resource.data.keys().hasOnly(['name','unit','price','durationHours','active','updatedAt'])
+   allow create, update: if owner() && request.resource.data.keys().hasOnly(['name','unit','price','durationHours','workflowSteps','active','updatedAt'])
     && request.resource.data.keys().hasAll(['name','unit','price','durationHours','active'])
     && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
-    && request.resource.data.unit in ['kg','item'] && request.resource.data.price is int && request.resource.data.price >= 0 && request.resource.data.price <= 100000000
-    && request.resource.data.durationHours is int && request.resource.data.durationHours >= 0 && request.resource.data.durationHours <= 720 && request.resource.data.active is bool;
+    && request.resource.data.unit is string && request.resource.data.unit.size() > 0 && request.resource.data.unit.size() <= 30
+    && request.resource.data.price is int && request.resource.data.price >= 0 && request.resource.data.price <= 100000000
+    && request.resource.data.durationHours is int && request.resource.data.durationHours >= 0 && request.resource.data.durationHours <= 720 && request.resource.data.active is bool
+    && (!('workflowSteps' in request.resource.data) || (request.resource.data.workflowSteps is list && request.resource.data.workflowSteps.size() >= 2 && request.resource.data.workflowSteps.size() <= 12));
    allow delete: if owner();
   }
   match /customers/{id} {

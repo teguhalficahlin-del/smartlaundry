@@ -1,6 +1,9 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
+  // Assumed models: orders carry total, paid, paidAt, and paidBy for received
+  // payments. Expenses are append-only records with category, description,
+  // amount, actor identity, and server-side createdAt.
   function signedIn() { return request.auth != null; }
   function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
   function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && profile().active == true; }
@@ -17,7 +20,7 @@ service cloud.firestore {
     && request.resource.data.active == false && request.resource.data.createdAt is timestamp;
   }
   function validOrder(d) {
-   return d.keys().hasOnly(['customerId','customerName','serviceId','serviceName','weightKg','quantity','total','status','notes','createdAt','createdBy','dueAt','paid','updatedAt'])
+   return d.keys().hasOnly(['customerId','customerName','serviceId','serviceName','weightKg','quantity','total','status','notes','createdAt','createdBy','dueAt','paid','paidAt','paidBy','updatedAt'])
     && d.keys().hasAll(['customerId','customerName','serviceId','serviceName','total','status','createdAt','createdBy'])
     && d.customerId is string && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
     && d.serviceId is string && d.serviceName is string && d.serviceName.size() > 0 && d.serviceName.size() <= 100
@@ -29,7 +32,20 @@ service cloud.firestore {
     && (!('dueAt' in d) || d.dueAt is timestamp)
     && (!('updatedAt' in d) || d.updatedAt is timestamp)
     && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
-    && (!('paid' in d) || d.paid is bool);
+    && (!('paid' in d) || d.paid is bool)
+    && (!('paidAt' in d) || d.paidAt is timestamp)
+    && (!('paidBy' in d) || (d.paidBy is string && d.paidBy.size() <= 128))
+    && (!('paid' in d) || d.paid == false || (('paidAt' in d) && ('paidBy' in d)));
+  }
+  function validExpense(d) {
+   return d.keys().hasOnly(['category','description','amount','actorUid','actorName','createdAt'])
+    && d.keys().hasAll(['category','description','amount','actorUid','actorName','createdAt'])
+    && d.category in ['Gas','Listrik','Air','Deterjen & bahan','Perawatan alat','Transportasi','Lainnya']
+    && d.description is string && d.description.size() > 0 && d.description.size() <= 160
+    && d.amount is int && d.amount > 0 && d.amount <= 100000000
+    && d.actorUid == request.auth.uid && d.actorName == profile().displayName
+    && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
+    && d.createdAt == request.time;
   }
   function validActivity(d) {
    return d.keys().hasOnly(['actorUid','actorName','action','orderId','customerName','detail','createdAt'])
@@ -77,8 +93,8 @@ service cloud.firestore {
   match /orders/{id} {
    allow read: if staff();
    allow create: if staff() && validOrder(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
-   allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','notes','updatedAt']))
-    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','notes','dueAt','weightKg','quantity','total','updatedAt'])
+   allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','updatedAt']))
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','dueAt','weightKg','quantity','total','updatedAt'])
     && request.resource.data.createdBy == resource.data.createdBy
     && request.resource.data.createdAt == resource.data.createdAt;
    allow delete: if owner();
@@ -86,6 +102,11 @@ service cloud.firestore {
   match /activities/{id} {
    allow read: if staff();
    allow create: if staff() && validActivity(request.resource.data);
+   allow update, delete: if false;
+  }
+  match /expenses/{id} {
+   allow read: if staff();
+   allow create: if staff() && validExpense(request.resource.data);
    allow update, delete: if false;
   }
   match /{document=**} { allow read, write: if false; }

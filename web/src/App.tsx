@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
-import { addDoc, collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, type Timestamp } from 'firebase/firestore'
+import { addDoc, collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch, type Timestamp } from 'firebase/firestore'
 import { auth, db, firebaseConfigured } from './firebase'
 
 type Role = 'owner' | 'employee'
 type Profile = { displayName?: string; email?: string; role: Role; active: boolean }
 type Service = { id: string; name: string; unit: 'kg' | 'item'; price: number; durationHours: number; active: boolean }
 type Customer = { id: string; name: string; phone: string; notes?: string }
-type Order = { id: string; customerId?: string; customerName: string; serviceId?: string; serviceName: string; weightKg?: number; quantity?: number; total: number; status: string; paid?: boolean; notes?: string; createdAt?: Timestamp }
-type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Layanan' | 'Laporan' | 'Karyawan'
-const ownerPages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Layanan', 'Laporan', 'Karyawan']
-const employeePages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan']
-const icons: Record<Page, string> = { Ringkasan: '▦', Pesanan: '◷', Pelanggan: '♙', Layanan: '▤', Laporan: '▥', Karyawan: '♧' }
+type Order = { id: string; customerId?: string; customerName: string; serviceId?: string; serviceName: string; weightKg?: number; quantity?: number; total: number; status: string; paid?: boolean; notes?: string; createdAt?: Timestamp; createdBy?: string }
+type Activity = { id: string; actorUid: string; actorName: string; action: string; orderId: string; customerName: string; detail: string; createdAt?: Timestamp }
+type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Layanan' | 'Laporan' | 'Karyawan' | 'Tim & Aktivitas'
+const ownerPages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Layanan', 'Laporan', 'Karyawan', 'Tim & Aktivitas']
+const employeePages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Tim & Aktivitas']
+const icons: Record<Page, string> = { Ringkasan: '▦', Pesanan: '◷', Pelanggan: '♙', Layanan: '▤', Laporan: '▥', Karyawan: '♧', 'Tim & Aktivitas': '◉' }
 
 function App() {
   const [user, setUser] = useState<User | null>(null)
@@ -63,7 +64,7 @@ function App() {
       <nav className="navigation" aria-label="Navigasi utama">{pages.map((item) => <button className={`nav-item ${activePage === item ? 'active' : ''}`} key={item} onClick={() => setPage(item)}><span className="nav-icon" aria-hidden="true">{icons[item]}</span><span>{item}</span></button>)}</nav>
       <div className="sidebar-bottom"><div className="help-card"><div className="help-bubble">?</div><strong>Butuh bantuan?</strong><span>Panduan penggunaan SmartLaundry</span><span className="help-soon">Hubungi owner outlet</span></div><button className="profile-button" onClick={() => { if (auth) void signOut(auth) }} title="Keluar"><span className="avatar">{(profile.displayName || roleLabel).slice(0, 2).toUpperCase()}</span><span className="profile-copy"><strong>{profile.displayName || roleLabel}</strong><small>{roleLabel} · Keluar</small></span><span className="more">↗</span></button></div>
     </aside>
-    <main className="main-area"><header className="topbar"><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{activePage}</strong></div><div className="top-actions"><div className="today-pill"><span className="calendar-icon">▦</span> {today}</div><span className="role-badge">{roleLabel}</span></div></header><div className="content">{activePage === 'Ringkasan' ? <Dashboard role={profile.role} name={profile.displayName || roleLabel} onPage={setPage} /> : activePage === 'Pesanan' ? <Orders /> : activePage === 'Pelanggan' ? <Customers /> : activePage === 'Layanan' && profile.role === 'owner' ? <Services /> : activePage === 'Karyawan' && profile.role === 'owner' ? <EmployeeManagement /> : <EmptySection page={activePage} role={profile.role} />}</div></main>
+    <main className="main-area"><header className="topbar"><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{activePage}</strong></div><div className="top-actions"><div className="today-pill"><span className="calendar-icon">▦</span> {today}</div><span className="role-badge">{roleLabel}</span></div></header><div className="content">{activePage === 'Ringkasan' ? <Dashboard role={profile.role} name={profile.displayName || roleLabel} onPage={setPage} /> : activePage === 'Pesanan' ? <Orders actorName={profile.displayName || roleLabel} /> : activePage === 'Pelanggan' ? <Customers /> : activePage === 'Layanan' && profile.role === 'owner' ? <Services /> : activePage === 'Karyawan' && profile.role === 'owner' ? <EmployeeManagement /> : activePage === 'Tim & Aktivitas' ? <TeamActivity /> : <EmptySection page={activePage} role={profile.role} />}</div></main>
   </div>
 }
 
@@ -86,7 +87,25 @@ function AccessMessage({ title, text, onAction, action }: { title: string; text:
 
 function Dashboard({ role, name, onPage }: { role: Role; name: string; onPage: (page: Page) => void }) {
   const owner = role === 'owner'
-  return <><section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot"/> DASHBOARD {owner ? 'OWNER' : 'KARYAWAN'}</div><h1>Selamat datang, {name} <span className="wave">✳</span></h1><p>{owner ? 'Pantau operasional outlet dan kelola akses tim Anda.' : 'Lihat pekerjaan dan bantu pantau pesanan outlet hari ini.'}</p></div><button className="primary-button" onClick={() => onPage('Pesanan')}><span>＋</span> Buat pesanan</button></section><section className="metrics-grid" aria-label="Ringkasan operasional"><Metric title="Pesanan hari ini" value="0" suffix="pesanan" icon="◷" tone="blue" note="Data pesanan outlet"/><Metric title="Sedang diproses" value="0" suffix="pesanan" icon="◌" tone="orange" note="Pantau alur cucian"/><Metric title="Siap diambil" value="0" suffix="pesanan" icon="✓" tone="green" note="Pelanggan menunggu"/>{owner && <Metric title="Pendapatan hari ini" value="Rp 0" suffix="" icon="↗" tone="purple" note="Ringkasan owner"/>}</section><section className="work-grid"><div className="panel orders-panel"><div className="panel-heading"><div><h2>Pesanan terbaru</h2><p>Aktivitas order di outlet Anda</p></div><button className="text-button" onClick={() => onPage('Pesanan')}>Lihat pesanan <span>→</span></button></div><div className="empty-state"><div className="empty-illustration"><span>▤</span><i>✦</i></div><strong>Belum ada pesanan hari ini</strong><span>Pesanan outlet akan tampil di sini.</span><button className="secondary-button" onClick={() => onPage('Pesanan')}>＋ Buat pesanan pertama</button></div></div><div className="panel workflow-panel"><div className="panel-heading"><div><h2>Alur cucian</h2><p>Status pesanan saat ini</p></div></div><div className="workflow-list"><Workflow label="Antrean" value="0" color="blue" icon="◷"/><Workflow label="Pencucian" value="0" color="orange" icon="◌"/><Workflow label="Pengeringan & setrika" value="0" color="purple" icon="⌁"/><Workflow label="Siap diambil" value="0" color="green" icon="✓"/></div><div className="workflow-foot"><span className="live-dot"/> Akses dashboard {owner ? 'owner' : 'karyawan'}</div></div></section>{owner && <div className="setup-note"><span>i</span><div><strong>Kontrol owner</strong><p>Owner dapat membuka layanan, laporan, dan menu karyawan.</p></div><button onClick={() => onPage('Karyawan')}>Kelola akses <span>→</span></button></div>}<footer className="page-footer"><span>SmartLaundry <b>·</b> Operasional outlet</span><span>Data transaksi menyusul pada modul berikutnya</span></footer></>
+  const [orders, setOrders] = useState<Order[]>([])
+  const [notice, setNotice] = useState('Memuat data operasional…')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!db) return
+    return onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(500)), result => {
+      setOrders(result.docs.map(item => ({ id: item.id, ...item.data() } as Order)))
+      setNotice(''); setFailed(false)
+    }, () => { setNotice('Data Ringkasan gagal dimuat. Periksa koneksi dan akses Firestore.'); setFailed(true) })
+  }, [])
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0)
+  const todayOrders = orders.filter(order => (order.createdAt?.toDate().getTime() || 0) >= todayStart.getTime())
+  const processing = orders.filter(order => ['washing', 'drying'].includes(order.status)).length
+  const ready = orders.filter(order => order.status === 'ready').length
+  const income = todayOrders.filter(order => order.paid).reduce((total, order) => total + order.total, 0)
+  const counts: Record<string, number> = { queued: 0, washing: 0, drying: 0, ready: 0 }
+  orders.forEach(order => { if (order.status in counts) counts[order.status]++ })
+  const formatCount = (value: number) => new Intl.NumberFormat('id-ID').format(value)
+  return <><section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot"/> DASHBOARD {owner ? 'OWNER' : 'KARYAWAN'}</div><h1>Selamat datang, {name} <span className="wave">✳</span></h1><p>{owner ? 'Pantau operasional outlet dan kelola akses tim Anda.' : 'Lihat pekerjaan dan bantu pantau pesanan outlet hari ini.'}</p></div><button className="primary-button" onClick={() => onPage('Pesanan')}><span>＋</span> Buat pesanan</button></section>{notice && <DataNotice text={notice} error={failed}/>}<section className="metrics-grid" aria-label="Ringkasan operasional"><Metric title="Pesanan hari ini" value={formatCount(todayOrders.length)} suffix="pesanan" icon="◷" tone="blue" note="Data pesanan outlet"/><Metric title="Sedang diproses" value={formatCount(processing)} suffix="pesanan" icon="◌" tone="orange" note="Pantau alur cucian"/><Metric title="Siap diambil" value={formatCount(ready)} suffix="pesanan" icon="✓" tone="green" note="Pelanggan menunggu"/>{owner && <Metric title="Pendapatan hari ini" value={money(income)} suffix="" icon="↗" tone="purple" note="Pembayaran lunas hari ini"/>}</section><section className="work-grid"><div className="panel orders-panel"><div className="panel-heading"><div><h2>Pesanan terbaru</h2><p>Aktivitas order di outlet Anda</p></div><button className="text-button" onClick={() => onPage('Pesanan')}>Lihat pesanan <span>→</span></button></div>{todayOrders.length ? <div className="records-list dashboard-orders">{todayOrders.slice(0, 5).map(order => <article className="order-row" key={order.id}><div className="record-main"><strong>{order.customerName} <span className="order-number">#{order.id.slice(0,6).toUpperCase()}</span></strong><span>{order.serviceName} · {order.weightKg ?? order.quantity ?? 1} {order.weightKg !== undefined ? 'kg' : 'item'} · {money(order.total)}</span></div><span className={`record-tag ${order.paid ? 'good' : 'muted'}`}>{order.paid ? 'Lunas' : 'Belum lunas'}</span><span className={`record-tag status-${order.status}`}>{statusNames[order.status] || order.status}</span></article>)}</div> : <div className="empty-state"><div className="empty-illustration"><span>▤</span><i>✦</i></div><strong>{notice ? 'Memuat pesanan…' : 'Belum ada pesanan hari ini'}</strong><span>Pesanan outlet akan tampil di sini.</span><button className="secondary-button" onClick={() => onPage('Pesanan')}>＋ Buat pesanan pertama</button></div>}</div><div className="panel workflow-panel"><div className="panel-heading"><div><h2>Alur cucian</h2><p>Status seluruh pesanan aktif</p></div></div><div className="workflow-list"><Workflow label="Antrean" value={formatCount(counts.queued)} color="blue" icon="◷"/><Workflow label="Pencucian" value={formatCount(counts.washing)} color="orange" icon="◌"/><Workflow label="Pengeringan & setrika" value={formatCount(counts.drying)} color="purple" icon="⌁"/><Workflow label="Siap diambil" value={formatCount(counts.ready)} color="green" icon="✓"/></div><div className="workflow-foot"><span className="live-dot"/> Data diperbarui realtime</div></div></section>{owner && <div className="setup-note"><span>i</span><div><strong>Kontrol owner</strong><p>Owner dapat membuka layanan, laporan, menu karyawan, dan aktivitas tim.</p></div><button onClick={() => onPage('Tim & Aktivitas')}>Lihat aktivitas <span>→</span></button></div>}<footer className="page-footer"><span>SmartLaundry <b>·</b> Operasional outlet</span><span>Ringkasan tersinkron realtime</span></footer></>
 }
 function Metric({ title, value, suffix, icon, tone, note }: { title: string; value: string; suffix: string; icon: string; tone: string; note: string }) { return <article className="metric-card"><div className={`metric-icon ${tone}`}>{icon}</div><span className="metric-title">{title}</span><div className="metric-value">{value} <small>{suffix}</small></div><div className="metric-note"><span className={`mini-dot ${tone}`}/>{note}</div></article> }
 function Workflow({ label, value, color, icon }: { label: string; value: string; color: string; icon: string }) { return <div className="workflow-row"><span className={`workflow-icon ${color}`}>{icon}</span><span className="workflow-label">{label}</span><div className="workflow-track"><i className={color}/></div><strong>{value}</strong></div> }
@@ -149,7 +168,7 @@ function Customers() {
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> DATA OUTLET</div><h1>Pelanggan</h1><p>Simpan kontak pelanggan untuk mempercepat pembuatan dan pencarian pesanan.</p><form className="data-form customer-form" onSubmit={save}><label>Nama pelanggan<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder="Nama lengkap"/></label><label>Nomor telepon<input maxLength={30} value={phone} onChange={e => setPhone(e.target.value)} placeholder="08xxxxxxxxxx"/></label><label>Catatan singkat<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy}>＋ Simpan pelanggan</button></form>{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{items.map(item => <article className="record-row" key={item.id}><span className="avatar">{item.name.slice(0, 2).toUpperCase()}</span><div className="record-main"><strong>{item.name}</strong><span>{item.phone || 'Nomor telepon belum diisi'}{item.notes ? ` · ${item.notes}` : ''}</span></div></article>)}</div></section>
 }
 
-function Orders() {
+function Orders({ actorName }: { actorName: string }) {
   const [orders, setOrders] = useState<Order[]>([]); const [customers, setCustomers] = useState<Customer[]>([]); const [services, setServices] = useState<Service[]>([])
   const [customerId, setCustomerId] = useState(''); const [serviceId, setServiceId] = useState(''); const [amount, setAmount] = useState('1'); const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('Memuat pesanan…'); const [error, setError] = useState(false)
@@ -168,7 +187,12 @@ function Orders() {
     if (!customer || !service || !Number.isFinite(quantity) || quantity <= 0 || quantity > 10000 || (service.unit === 'item' && !Number.isInteger(quantity)) || total > 100000000) { setNotice('Pilih pelanggan dan layanan, lalu masukkan jumlah yang valid.'); setError(true); return }
     setBusy(true); setNotice('')
     try {
-      await addDoc(collection(db, 'orders'), { customerId: customer.id, customerName: customer.name, serviceId: service.id, serviceName: service.name, ...(service.unit === 'kg' ? { weightKg: quantity } : { quantity }), total, status: 'queued', notes: notes.trim(), paid: false, createdAt: serverTimestamp(), createdBy: auth.currentUser.uid })
+      const batch = writeBatch(db)
+      const orderRef = doc(collection(db, 'orders'))
+      const activityRef = doc(collection(db, 'activities'))
+      batch.set(orderRef, { customerId: customer.id, customerName: customer.name, serviceId: service.id, serviceName: service.name, ...(service.unit === 'kg' ? { weightKg: quantity } : { quantity }), total, status: 'queued', notes: notes.trim(), paid: false, createdAt: serverTimestamp(), createdBy: auth.currentUser.uid })
+      batch.set(activityRef, { actorUid: auth.currentUser.uid, actorName, action: 'order_created', orderId: orderRef.id, customerName: customer.name, detail: `Membuat pesanan ${service.name} · ${money(total)}`, createdAt: serverTimestamp() })
+      await batch.commit()
       setAmount('1'); setNotes(''); await load()
     } catch { setNotice('Pesanan gagal disimpan. Pastikan layanan dan akun masih aktif.'); setError(true) }
     finally { setBusy(false) }
@@ -176,22 +200,50 @@ function Orders() {
   async function changeStatus(order: Order, status: string) {
     if (!db) return
     setBusy(true)
-    try { await updateDoc(doc(db, 'orders', order.id), { status, updatedAt: serverTimestamp() }); await load() }
+    try {
+      if (!auth?.currentUser) throw new Error('Sesi berakhir')
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'orders', order.id), { status, updatedAt: serverTimestamp() })
+      batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'status_changed', orderId: order.id, customerName: order.customerName, detail: `Mengubah status menjadi ${statusNames[status] || status}`, createdAt: serverTimestamp() })
+      await batch.commit(); await load()
+    }
     catch { setNotice('Status pesanan gagal diperbarui.'); setError(true) }
     finally { setBusy(false) }
   }
   async function togglePaid(order: Order) {
     if (!db) return
     setBusy(true)
-    try { await updateDoc(doc(db, 'orders', order.id), { paid: !order.paid, updatedAt: serverTimestamp() }); await load() }
+    try {
+      if (!auth?.currentUser) throw new Error('Sesi berakhir')
+      const paid = !order.paid
+      const batch = writeBatch(db)
+      batch.update(doc(db, 'orders', order.id), { paid, updatedAt: serverTimestamp() })
+      batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'payment_changed', orderId: order.id, customerName: order.customerName, detail: paid ? 'Menandai pembayaran lunas' : 'Mengubah pembayaran menjadi belum lunas', createdAt: serverTimestamp() })
+      await batch.commit(); await load()
+    }
     catch { setNotice('Status pembayaran gagal diperbarui.'); setError(true) }
     finally { setBusy(false) }
   }
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> OPERASIONAL OUTLET</div><h1>Pesanan</h1><p>Buat order baru dan perbarui tahap pengerjaan laundry.</p><form className="data-form order-form" onSubmit={create}><label>Pelanggan<select required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Pilih pelanggan</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Layanan<select required value={serviceId} onChange={e => setServiceId(e.target.value)}><option value="">Pilih layanan aktif</option>{services.map(s => <option key={s.id} value={s.id}>{s.name} · {money(s.price)}/{s.unit === 'kg' ? 'kg' : 'item'}</option>)}</select></label><label>{selected?.unit === 'item' ? 'Jumlah item' : 'Berat (kg)'}<input required min={selected?.unit === 'item' ? '1' : '0.1'} max="10000" step={selected?.unit === 'item' ? '1' : '0.1'} type="number" value={amount} onChange={e => setAmount(e.target.value)}/></label><label>Catatan<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy || !customers.length || !services.length}>＋ Buat pesanan · {money(total)}</button></form>{(!customers.length || !services.length) && <DataNotice text={!services.length ? 'Owner perlu menambahkan layanan aktif di menu Layanan.' : 'Tambahkan pelanggan terlebih dahulu di menu Pelanggan.'}/ >}{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{orders.map(order => <article className="order-row" key={order.id}><div className="record-main"><strong>{order.customerName} <span className="order-number">#{order.id.slice(0, 6).toUpperCase()}</span></strong><span>{order.serviceName} · {order.weightKg ?? order.quantity ?? 1} {order.weightKg !== undefined ? 'kg' : 'item'} · {money(order.total)}</span></div><select aria-label={`Status ${order.customerName}`} className={`status-select status-${order.status}`} disabled={busy} value={order.status} onChange={e => void changeStatus(order, e.target.value)}>{Object.entries(statusNames).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><span className={`record-tag ${order.paid ? 'good' : 'muted'}`}>{order.paid ? 'Lunas' : 'Belum lunas'}</span><button className="secondary-button" disabled={busy} onClick={() => void togglePaid(order)}>{order.paid ? 'Batalkan lunas' : 'Tandai lunas'}</button></article>)}</div></section>
 }
 
+function TeamActivity() {
+  const [items, setItems] = useState<Activity[]>([])
+  const [notice, setNotice] = useState('Memuat aktivitas tim…')
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!db) return
+    return onSnapshot(query(collection(db, 'activities'), orderBy('createdAt', 'desc'), limit(100)), result => {
+      setItems(result.docs.map(item => ({ id: item.id, ...item.data() } as Activity)))
+      setNotice(result.empty ? 'Belum ada aktivitas yang tercatat.' : '')
+      setError(false)
+    }, () => { setNotice('Aktivitas gagal dimuat. Periksa koneksi atau aturan akses Firestore.'); setError(true) })
+  }, [])
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> PEMANTAUAN OUTLET</div><h1>Tim & Aktivitas</h1><p>Catatan realtime tentang siapa mengerjakan apa di outlet.</p><div className="activity-live-note"><span className="live-dot"/> Aktivitas terbaru tersinkron realtime · menampilkan hingga 100 kejadian</div>{notice && <DataNotice text={notice} error={error}/>}<div className="activity-list">{items.map(item => <article className="activity-row" key={item.id}><span className="avatar">{item.actorName.slice(0,2).toUpperCase()}</span><div className="activity-copy"><strong>{item.actorName}</strong><span>{item.detail}</span><small>{item.customerName} · Pesanan #{item.orderId.slice(0,6).toUpperCase()}</small></div><time>{item.createdAt ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(item.createdAt.toDate()) : 'Baru saja'}</time></article>)}</div></section>
+}
+
 function EmptySection({ page, role }: { page: Page; role: Role }) {
-  const descriptions: Record<Page, string> = { Ringkasan: '', Pesanan: 'Buat pesanan dan pantau status cucian outlet.', Pelanggan: 'Simpan kontak dan riwayat transaksi pelanggan.', Layanan: 'Atur jenis layanan, tarif, dan estimasi selesai.', Laporan: 'Pantau pendapatan, pembayaran, dan aktivitas outlet.', Karyawan: 'Kelola akun kerja dan akses karyawan outlet.' }
+  const descriptions: Record<Page, string> = { Ringkasan: '', Pesanan: 'Buat pesanan dan pantau status cucian outlet.', Pelanggan: 'Simpan kontak dan riwayat transaksi pelanggan.', Layanan: 'Atur jenis layanan, tarif, dan estimasi selesai.', Laporan: 'Pantau pendapatan, pembayaran, dan aktivitas outlet.', Karyawan: 'Kelola akun kerja dan akses karyawan outlet.', 'Tim & Aktivitas': 'Pantau siapa mengerjakan apa di outlet.' }
   const ownerOnly = ['Layanan', 'Laporan', 'Karyawan'].includes(page)
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> MODUL {role === 'owner' ? 'OWNER' : 'KARYAWAN'}</div><h1>{page}</h1><p>{descriptions[page]}</p><div className="placeholder-card"><span className="placeholder-icon">✳</span><strong>{page} sedang disiapkan</strong><span>{ownerOnly ? 'Menu ini hanya terlihat oleh owner.' : 'Modul operasional akan dihubungkan ke data Firestore pada tahap berikutnya.'}</span></div></section>
 }

@@ -31,6 +31,26 @@ service cloud.firestore {
     && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
     && (!('paid' in d) || d.paid is bool);
   }
+  function validActivity(d) {
+   return d.keys().hasOnly(['actorUid','actorName','action','orderId','customerName','detail','createdAt'])
+    && d.keys().hasAll(['actorUid','actorName','action','orderId','customerName','detail','createdAt'])
+    && d.actorUid == request.auth.uid && d.actorName == profile().displayName
+    && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
+    && d.action in ['order_created','status_changed','payment_changed']
+    && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
+    && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
+    && d.detail is string && d.detail.size() > 0 && d.detail.size() <= 240
+    && d.createdAt == request.time
+    && existsAfter(/databases/$(database)/documents/orders/$(d.orderId))
+    && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.customerName == d.customerName
+    && ((d.action == 'order_created' && !exists(/databases/$(database)/documents/orders/$(d.orderId))
+         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.createdBy == d.actorUid
+         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued')
+     || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+         && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
+     || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+         && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid));
+  }
   match /users/{uid} {
    allow read: if signedIn() && (request.auth.uid == uid || owner());
    allow create: if (owner() && valid(request.resource.data)) || pending(uid);
@@ -62,6 +82,11 @@ service cloud.firestore {
     && request.resource.data.createdBy == resource.data.createdBy
     && request.resource.data.createdAt == resource.data.createdAt;
    allow delete: if owner();
+  }
+  match /activities/{id} {
+   allow read: if staff();
+   allow create: if staff() && validActivity(request.resource.data);
+   allow update, delete: if false;
   }
   match /{document=**} { allow read, write: if false; }
  }

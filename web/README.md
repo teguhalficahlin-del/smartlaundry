@@ -22,15 +22,15 @@ Web app untuk satu outlet laundry dengan autentikasi Firebase, peran owner dan k
 
 - Project Firebase: `smartlaundry-verify`
 - Firestore: Standard, database `(default)`, lokasi `asia-southeast2` (Jakarta)
-- Login: Email/Password
+- Login: Google Sign-In, dengan profil karyawan nonaktif sampai owner menyetujuinya
 - SMS login, scheduled backup, Cloud Functions, dan layanan yang meminta upgrade billing tidak dipakai.
 - `web/.env.production` berisi konfigurasi client Firebase untuk build GitHub Pages. Variabel `VITE_*` menjadi bagian bundle browser, jadi nilainya adalah konfigurasi publik Firebase Web App dan bukan tempat menyimpan kredensial privat.
 
 ## Profil dan kewenangan
 
-Dokumen `users/{uid}` memakai field `displayName` (string), `role` (`owner` atau `employee`), `active` (boolean), dan `createdAt` (timestamp). Owner mengakses Ringkasan, Pesanan, Pelanggan, Layanan, Laporan, dan Karyawan. Karyawan mengakses Ringkasan, Pesanan, dan Pelanggan. Rules menolak perubahan role oleh pemilik akun sendiri. Karyawan hanya dapat mengubah status/catatan order dan tidak dapat mengubah tarif layanan atau data pembayaran.
+Dokumen `users/{uid}` memakai field `displayName` (string), `email` (string), `role` (`owner` atau `employee`), `active` (boolean), dan `createdAt` (timestamp). Akun Google baru hanya dapat membuat profil employee nonaktif untuk dirinya sendiri. Owner mengakses Ringkasan, Pesanan, Pelanggan, Layanan, Laporan, dan Karyawan. Dari menu Karyawan, owner dapat menyetujui atau menonaktifkan profil. Karyawan mengakses Ringkasan, Pesanan, dan Pelanggan. Rules menolak perubahan role oleh pemilik akun sendiri.
 
-Untuk menyiapkan owner pertama, buat akun email/password melalui Firebase Authentication Console. Salin UID dari daftar Users, lalu buat `users/{UID}` dari Firestore Console dengan field `displayName` (string), `role` = `owner` (string), `active` = `true` (boolean), dan `createdAt` (timestamp). Langkah ini hanya untuk bootstrap awal karena belum ada owner yang dapat memberi otorisasi. Setelah itu owner dapat menambahkan profil karyawan lewat jalur administrasi tepercaya. Aplikasi belum menyediakan formulir pengelolaan akun karyawan.
+Untuk menyiapkan owner pertama, masuk dengan akun Google pada situs aplikasi. Login pertama membuat dokumen `users/{UID}` berstatus employee nonaktif. Salin UID dari Firebase Authentication Console, lalu di Firestore Console ubah field `role` menjadi `owner` dan `active` menjadi `true`. Profil sudah memuat `displayName`, `email`, dan `createdAt`. Langkah ini hanya untuk bootstrap awal karena belum ada owner yang dapat menyetujui profil. Setelah itu, karyawan dapat masuk dengan Google, lalu owner menyetujui profilnya dari menu Karyawan. Karyawan harus masuk kembali setelah disetujui.
 
 ## Pengembangan dan deploy
 
@@ -50,4 +50,4 @@ GitHub Pages membangun UI dari push ke branch `main`. Periksa hasil workflow set
 
 ## Cakupan saat ini
 
-Login dan tampilan berdasarkan role sudah tersedia. Modul order, pelanggan, layanan, laporan, serta administrasi karyawan masih berupa layar tahap berikutnya. Angka dashboard masih tampilan awal dan belum dihitung dari Firestore.
+Login Google, alur pengajuan profil employee nonaktif, persetujuan owner, dan tampilan berdasarkan role tersedia. Modul order, pelanggan, layanan, dan laporan masih berupa layar tahap berikutnya. Angka dashboard masih tampilan awal dan belum dihitung dari Firestore.

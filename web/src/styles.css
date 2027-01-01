@@ -73,3 +73,4 @@ body{min-width:320px;background:#edf4f7;color:var(--ink)}
   @keyframes nav-pop{0%{transform:scale(.72)}75%{transform:scale(1.17)}100%{transform:scale(1)}}@keyframes sheet-in{from{transform:translateY(18px);opacity:.7}to{transform:translateY(0);opacity:1}}@keyframes backdrop-in{from{opacity:0}to{opacity:1}}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+.whatsapp-link{display:inline-flex;align-items:center;justify-content:center;gap:5px;text-decoration:none;white-space:normal}.order-row>.whatsapp-link{margin-left:auto}.whatsapp-unavailable{align-self:center;color:#819399;font-size:11px}.whatsapp-help{margin-top:11px;color:#778b91;font-size:11px;line-height:1.5}

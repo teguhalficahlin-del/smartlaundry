@@ -426,7 +426,7 @@ export function Payroll() {
     <div className="panel payroll-panel"><div className="panel-heading"><div><h2>Catatan periode</h2><p>Draf dapat diperbarui. Catatan dibayar disimpan sebagai riwayat.</p></div></div>
       <div className="payroll-record-list">{entries.length ? entries.map(entry => <article className="payroll-record" key={entry.id}><div className="payroll-record-head"><div><strong>{entry.employeeName}</strong><span>{entry.period} · dibuat {entry.createdAt ? datePayroll(entry.createdAt) : 'baru saja'}</span></div><span className={`record-tag ${entry.status === 'paid' ? 'good' : 'muted'}`}>{entry.status === 'paid' ? 'Dibayar' : 'Draf'}</span></div><div className="payroll-record-lines">{entry.items.map((item,index) => <div className="payroll-record-line" key={`${item.componentId}-${index}`}><span>{item.name}{item.calculation === 'per_unit' ? ` · ${item.quantity} ${item.unitLabel} × ${money(item.rate)}` : ''}</span><strong className={item.direction === 'deduction' ? 'expense-amount' : 'income-amount'}>{item.direction === 'deduction' ? '−' : '+'} {money(item.amount)}</strong></div>)}</div><div className="payroll-record-total"><span>Hasil bersih</span><strong>{money(entry.netPay)}</strong>{entry.status === 'draft' && <button className="secondary-button" disabled={busy} onClick={() => void markPaid(entry)}>Tandai dibayar</button>}</div></article>) : <div className="empty-state payroll-empty"><strong>Belum ada catatan penggajian</strong><span>Catatan akan tersimpan setelah owner menghitung suatu periode.</span></div>}</div>
     </div>
-    <div className="report-footnote">Catatan penggajian saat ini tersimpan terpisah dari Laporan keuangan. Cara pencatatan payroll sebagai pengeluaran outlet belum ditetapkan.</div>
+    <div className="report-footnote">Catatan berstatus Dibayar masuk otomatis ke pengeluaran laporan memakai nilai bersih dan tanggal pembayaran. Draf tidak masuk hitungan.</div>
   </section>
 }
 
@@ -452,6 +452,7 @@ export function FinancialReport() {
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
   const [orders, setOrders] = useState<Order[]>([])
   const [expenses, setExpenses] = useState<Expense[]>([])
+  const [payrollEntries, setPayrollEntries] = useState<PayrollEntry[]>([])
   const [notice, setNotice] = useState('Memuat laporan keuangan…')
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -471,37 +472,45 @@ export function FinancialReport() {
       legacyOrders = result.docs.map(item => ({ id: item.id, ...item.data() } as Order)).filter(order => order.paid && !order.paidAt); refreshOrders()
     }, () => { setNotice('Data pesanan lama untuk laporan gagal dimuat.'); setError(true) })
     const stopExpenses = onSnapshot(query(collection(db, 'expenses'), where('createdAt', '>=', start), where('createdAt', '<', end)), result => setExpenses(result.docs.map(item => ({ id: item.id, ...item.data() } as Expense))), () => { setNotice('Pengeluaran untuk laporan gagal dimuat.'); setError(true) })
-    return () => { stopPaid(); stopLegacy(); stopExpenses() }
+    const stopPayroll = onSnapshot(query(collection(db, 'payrollEntries'), where('paidAt', '>=', start), where('paidAt', '<', end)), result => setPayrollEntries(result.docs.map(item => ({ id: item.id, ...item.data() } as PayrollEntry)).filter(item => item.status === 'paid')), () => { setNotice('Pembayaran gaji untuk laporan gagal dimuat.'); setError(true) })
+    return () => { stopPaid(); stopLegacy(); stopExpenses(); stopPayroll() }
   }, [month])
   const [year, monthNumber] = month.split('-').map(Number)
   const start = new Date(year, monthNumber - 1, 1).getTime()
   const end = new Date(year, monthNumber, 1).getTime()
   const paidOrders = orders.filter(order => order.paid && (() => { const time = (order.paidAt || order.createdAt)?.toDate().getTime() || 0; return time >= start && time < end })())
   const monthlyExpenses = expenses.filter(item => { const time = item.createdAt?.toDate().getTime() || 0; return time >= start && time < end })
+  const paidPayroll = payrollEntries.filter(item => item.status === 'paid' && (() => { const time = item.paidAt?.toDate().getTime() || 0; return time >= start && time < end })())
   const income = paidOrders.reduce((sum, item) => sum + item.total, 0)
-  const expenseTotal = monthlyExpenses.reduce((sum, item) => sum + item.amount, 0)
+  const expenseTotal = monthlyExpenses.reduce((sum, item) => sum + item.amount, 0) + paidPayroll.reduce((sum, item) => sum + item.netPay, 0)
   const difference = income - expenseTotal
   const grouped = monthlyExpenses.reduce<Record<string, number>>((result, item) => { result[item.category] = (result[item.category] || 0) + item.amount; return result }, {})
+  paidPayroll.forEach(item => { grouped.Gaji = (grouped.Gaji || 0) + item.netPay })
+  const categoryCount = (category: string) => monthlyExpenses.filter(item => item.category === category).length + (category === 'Gaji' ? paidPayroll.length : 0)
   const dateLabel = (date?: FirestoreTimestamp) => date ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date.toDate()) : 'Tanggal tidak tercatat'
   const orderedPaidOrders = [...paidOrders].sort((a, b) => ((b.paidAt || b.createdAt)?.toMillis() || 0) - ((a.paidAt || a.createdAt)?.toMillis() || 0))
   const orderedExpenses = [...monthlyExpenses].sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0))
+  const reportExpenses = [
+    ...orderedExpenses.map(item => ({ id: item.id, category: item.category, description: item.description, actorName: item.actorName, amount: item.amount, createdAt: item.createdAt, detail: '' })),
+    ...paidPayroll.map(item => ({ id: `payroll-${item.id}`, category: 'Gaji', description: `${item.employeeName} · ${item.period}`, actorName: 'Pembayaran melalui Penggajian', amount: item.netPay, createdAt: item.paidAt, detail: item.items.map(line => `${line.name} ${line.direction === 'deduction' ? '−' : '+'}${money(line.amount)}`).join(' · ') })),
+  ].sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0))
   return <section className="section-placeholder">
     <div className="eyebrow"><span className="eyebrow-dot"/> LAPORAN OWNER</div>
     <h1>Laporan keuangan</h1>
     <p>Rincian pemasukan pembayaran lunas, pengeluaran operasional, dan selisih untuk periode pilihan.</p>
     <div className="report-toolbar"><label>Bulan laporan<input type="month" value={month} onChange={event => setMonth(event.target.value)}/></label><span className="activity-live-note"><span className="live-dot"/> Data Firestore realtime</span></div>
     {notice && <DataNotice text={notice} error={error}/>}
-    <section className="finance-grid"><Metric title="Pemasukan" value={money(income)} suffix={`${paidOrders.length} pembayaran`} icon="↗" tone="green" note="Order berstatus lunas"/><Metric title="Pengeluaran" value={money(expenseTotal)} suffix={`${monthlyExpenses.length} catatan`} icon="↘" tone="orange" note="Biaya operasional outlet"/><Metric title="Selisih" value={money(difference)} suffix={difference >= 0 ? 'surplus' : 'defisit'} icon="＝" tone={difference >= 0 ? 'purple' : 'orange'} note="Pemasukan dikurangi pengeluaran"/></section>
+    <section className="finance-grid"><Metric title="Pemasukan" value={money(income)} suffix={`${paidOrders.length} pembayaran`} icon="↗" tone="green" note="Order berstatus lunas"/><Metric title="Pengeluaran" value={money(expenseTotal)} suffix={`${monthlyExpenses.length + paidPayroll.length} catatan`} icon="↘" tone="orange" note="Operasional dan gaji dibayar"/><Metric title="Selisih" value={money(difference)} suffix={difference >= 0 ? 'surplus' : 'defisit'} icon="＝" tone={difference >= 0 ? 'purple' : 'orange'} note="Pemasukan dikurangi pengeluaran"/></section>
     <div className="panel finance-detail">
       <div className="panel-heading"><div><h2>Rincian pemasukan</h2><p>Pembayaran lunas untuk periode terpilih</p></div></div>
       {orderedPaidOrders.length ? <div className="records-list">{orderedPaidOrders.map(order => <article className="record-row report-transaction-row" key={order.id}><div className="record-main"><strong>#{order.id.slice(0, 6).toUpperCase()} · {order.customerName}</strong><span>{order.serviceName} · Dibayar {dateLabel(order.paidAt || order.createdAt)}</span></div><strong className="income-amount">+ {money(order.total)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pemasukan pada bulan ini'}</strong><span>Pembayaran lunas akan tampil di sini.</span></div>}
     </div>
     <div className="panel finance-detail">
       <div className="panel-heading"><div><h2>Rincian pengeluaran</h2><p>Setiap biaya beserta pencatat dan waktunya</p></div></div>
-      {orderedExpenses.length ? <div className="records-list">{orderedExpenses.map(item => <article className="record-row report-transaction-row" key={item.id}><div className="record-main"><strong>{item.category} · {item.description}</strong><span>Dicatat oleh {item.actorName} · {dateLabel(item.createdAt)}</span></div><strong className="expense-amount">− {money(item.amount)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pengeluaran pada bulan ini'}</strong><span>Pengeluaran yang dicatat akan tampil di sini.</span></div>}
+      {reportExpenses.length ? <div className="records-list">{reportExpenses.map(item => <article className="record-row report-transaction-row" key={item.id}><div className="record-main"><strong>{item.category} · {item.description}</strong><span>{item.actorName} · {dateLabel(item.createdAt)}{item.detail ? ` · ${item.detail}` : ''}</span></div><strong className="expense-amount">− {money(item.amount)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pengeluaran pada bulan ini'}</strong><span>Pengeluaran yang dicatat akan tampil di sini.</span></div>}
     </div>
-    <div className="panel finance-detail"><div className="panel-heading"><div><h2>Ringkasan pengeluaran per kategori</h2><p>Total biaya per kategori pada periode terpilih</p></div></div>{Object.keys(grouped).length ? <div className="records-list">{Object.entries(grouped).sort((a,b) => b[1] - a[1]).map(([label, value]) => <article className="record-row" key={label}><div className="record-main"><strong>{label}</strong><span>{monthlyExpenses.filter(item => item.category === label).length} catatan</span></div><strong>{money(value)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pengeluaran pada bulan ini'}</strong><span>Ringkasan kategori akan tampil di sini.</span></div>}</div>
-    <div className="report-footnote">Pemasukan lama tanpa waktu pembayaran memakai tanggal pesanan. Angka ini adalah selisih kas tercatat, belum memperhitungkan biaya yang belum dimasukkan.</div>
+    <div className="panel finance-detail"><div className="panel-heading"><div><h2>Ringkasan pengeluaran per kategori</h2><p>Total biaya per kategori pada periode terpilih</p></div></div>{Object.keys(grouped).length ? <div className="records-list">{Object.entries(grouped).sort((a,b) => b[1] - a[1]).map(([label, value]) => <article className="record-row" key={label}><div className="record-main"><strong>{label}</strong><span>{categoryCount(label)} catatan</span></div><strong>{money(value)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pengeluaran pada bulan ini'}</strong><span>Ringkasan kategori akan tampil di sini.</span></div>}</div>
+    <div className="report-footnote">Pemasukan lama tanpa waktu pembayaran memakai tanggal pesanan. Gaji dihitung pada tanggal pembayaran memakai nilai bersih catatan yang berstatus Dibayar.</div>
   </section>
 }
 

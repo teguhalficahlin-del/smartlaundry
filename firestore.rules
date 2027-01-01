@@ -64,7 +64,7 @@ service cloud.firestore {
     && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
     && d.detail is string && d.detail.size() > 0 && d.detail.size() <= 240
     && d.createdAt == request.time
-    && ((d.action in ['order_created','status_changed','payment_changed','order_updated']
+    && (d.action in ['order_created','status_changed','payment_changed','order_updated']
          && d.keys().hasAll(['orderId','customerName'])
          && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
          && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120

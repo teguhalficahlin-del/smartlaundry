@@ -37,6 +37,14 @@ service cloud.firestore {
     && (!('paidBy' in d) || (d.paidBy is string && d.paidBy.size() <= 128))
     && (!('paid' in d) || d.paid == false || (('paidAt' in d) && ('paidBy' in d)));
   }
+  function validOrderTotal(d) {
+   let servicePath = /databases/$(database)/documents/services/$(d.serviceId);
+   return exists(servicePath)
+    && ((get(servicePath).data.unit == 'kg' && ('weightKg' in d)
+         && d.total == math.round(get(servicePath).data.price * d.weightKg))
+     || (get(servicePath).data.unit == 'item' && ('quantity' in d)
+         && d.total == get(servicePath).data.price * d.quantity));
+  }
   function validExpense(d) {
    return d.keys().hasOnly(['category','description','amount','actorUid','actorName','createdAt'])
     && d.keys().hasAll(['category','description','amount','actorUid','actorName','createdAt'])
@@ -107,8 +115,9 @@ service cloud.firestore {
   }
   match /orders/{id} {
    allow read: if staff();
-   allow create: if staff() && validOrder(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
+   allow create: if staff() && validOrder(request.resource.data) && validOrderTotal(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
    allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','customerId','customerName','weightKg','quantity','total','updatedAt']))
+    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['weightKg','quantity','total','serviceId']) || validOrderTotal(request.resource.data))
     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','dueAt','weightKg','quantity','total','customerId','customerName','serviceId','serviceName','updatedAt'])
     && request.resource.data.createdBy == resource.data.createdBy
     && request.resource.data.createdAt == resource.data.createdAt;

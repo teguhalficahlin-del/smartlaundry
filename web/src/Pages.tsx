@@ -381,7 +381,10 @@ export function Payroll() {
     const person = people.find(item => item.id === employeeUid)
     const invalidLine = prepared.some(item => !Number.isSafeInteger(item.rate) || item.rate < 0 || item.rate > 100000000 || !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > 100000 || !Number.isSafeInteger(item.amount) || item.amount > 100000000)
     const cleanPeriod = period.trim()
-    if (!cleanPeriod || cleanPeriod.length > 40 || !person || !prepared.length || invalidLine || Math.abs(netPay) > 100000000) {
+    if (netPay < 0) {
+      setNotice('Total potongan tidak boleh melebihi total pendapatan. Periksa komponen dan jumlah gaji.'); setError(true); return
+    }
+    if (!cleanPeriod || cleanPeriod.length > 40 || !person || !prepared.length || invalidLine || netPay > 100000000) {
       setNotice('Pilih periode, akun aktif, minimal satu komponen, dan nilai yang valid.'); setError(true); return
     }
     const id = `${encodeURIComponent(cleanPeriod)}_${employeeUid}`

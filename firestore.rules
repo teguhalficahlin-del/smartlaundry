@@ -48,13 +48,13 @@ service cloud.firestore {
     && d.createdAt == request.time;
   }
   function validActivity(d) {
-   return d.keys().hasOnly(['actorUid','actorName','action','orderId','expenseId','customerName','detail','createdAt'])
+   return d.keys().hasOnly(['actorUid','actorName','action','orderId','expenseId','customerId','customerName','detail','createdAt'])
     && d.keys().hasAll(['actorUid','actorName','action','detail','createdAt'])
     && d.actorUid == request.auth.uid && d.actorName == profile().displayName
     && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
     && d.detail is string && d.detail.size() > 0 && d.detail.size() <= 240
     && d.createdAt == request.time
-    && ((d.action in ['order_created','status_changed','payment_changed']
+    && ((d.action in ['order_created','status_changed','payment_changed','order_updated']
          && d.keys().hasAll(['orderId','customerName'])
          && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
          && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
@@ -66,7 +66,14 @@ service cloud.firestore {
           || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
               && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
           || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
-              && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid)))
+              && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid)
+          || (d.action == 'order_updated' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+              && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.diff(get(/databases/$(database)/documents/orders/$(d.orderId)).data).affectedKeys().hasAny(['customerId','customerName','weightKg','quantity','total','notes'])))
+     || (d.action == 'customer_updated' && d.keys().hasAll(['customerId'])
+         && d.customerId is string && d.customerId.size() > 0 && d.customerId.size() <= 128
+         && exists(/databases/$(database)/documents/customers/$(d.customerId))
+         && existsAfter(/databases/$(database)/documents/customers/$(d.customerId))
+         && getAfter(/databases/$(database)/documents/customers/$(d.customerId)).data.diff(get(/databases/$(database)/documents/customers/$(d.customerId)).data).affectedKeys().hasAny(['name','phone','notes']))
      || (d.action == 'expense_created' && d.keys().hasAll(['expenseId'])
          && d.expenseId is string && d.expenseId.size() > 0 && d.expenseId.size() <= 128
          && !exists(/databases/$(database)/documents/expenses/$(d.expenseId))
@@ -101,8 +108,8 @@ service cloud.firestore {
   match /orders/{id} {
    allow read: if staff();
    allow create: if staff() && validOrder(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
-   allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','updatedAt']))
-    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','dueAt','weightKg','quantity','total','updatedAt'])
+   allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','customerId','customerName','weightKg','quantity','total','updatedAt']))
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','dueAt','weightKg','quantity','total','customerId','customerName','serviceId','serviceName','updatedAt'])
     && request.resource.data.createdBy == resource.data.createdBy
     && request.resource.data.createdAt == resource.data.createdAt;
    allow delete: if owner();

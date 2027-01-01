@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { addDoc, collection, deleteField, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc, where, writeBatch, type Timestamp as FirestoreTimestamp } from 'firebase/firestore'
+import { addDoc, collection, deleteField, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch, type Timestamp as FirestoreTimestamp } from 'firebase/firestore'
 import { app, auth } from './firebase'
 import { getFirestore } from 'firebase/firestore'
 
 const db = app ? getFirestore(app) : null
 
 type Role = 'owner' | 'employee'
-type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Pengeluaran' | 'Layanan' | 'Laporan' | 'Karyawan' | 'Tim & Aktivitas'
+type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Pengeluaran' | 'Layanan' | 'Laporan' | 'Penggajian' | 'Karyawan' | 'Tim & Aktivitas'
 type Service = { id: string; name: string; unit: string; price: number; durationHours: number; workflowSteps?: string[]; active: boolean }
 type Customer = { id: string; name: string; phone: string; notes?: string }
 type Order = { id: string; customerId?: string; customerName: string; serviceId?: string; serviceName: string; serviceUnit?: string; workflowSteps?: string[]; weightKg?: number; quantity?: number; total: number; status: string; paid?: boolean; paidAt?: FirestoreTimestamp; paidBy?: string; notes?: string; createdAt?: FirestoreTimestamp; createdBy?: string }
 type Expense = { id: string; category: string; description: string; amount: number; actorUid: string; actorName: string; createdAt?: FirestoreTimestamp }
 type Activity = { id: string; actorUid: string; actorName: string; action: string; orderId?: string; expenseId?: string; customerId?: string; customerName?: string; detail: string; createdAt?: Timestamp }
+type PayrollComponent = { id: string; name: string; direction: 'earning' | 'deduction'; calculation: 'fixed' | 'per_unit'; unitLabel: string; rate: number; active: boolean }
+type PayrollItem = { componentId: string; name: string; direction: 'earning' | 'deduction'; calculation: 'fixed' | 'per_unit'; unitLabel: string; quantity: number; rate: number; amount: number }
+type PayrollEntry = { id: string; period: string; employeeUid: string; employeeName: string; items: PayrollItem[]; totalEarnings: number; totalDeductions: number; netPay: number; status: 'draft' | 'paid'; createdAt?: FirestoreTimestamp; createdBy: string; updatedAt?: FirestoreTimestamp; paidAt?: FirestoreTimestamp; paidBy?: string }
+type PayrollUser = { id: string; displayName: string; email: string; role: Role; active: boolean }
 
 export function Dashboard({ role, name, onPage }: { role: Role; name: string; onPage: (page: Page) => void }) {
   const owner = role === 'owner'
@@ -282,6 +286,167 @@ export function Expenses({ actorName }: { actorName: string }) {
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> KEUANGAN OUTLET</div><h1>Pengeluaran</h1><p>Catat pembelian dan biaya operasional. Setiap catatan menyimpan akun pencatat dan waktu secara otomatis.</p><form className="data-form expense-form" onSubmit={save}><label>Kategori<select value={category} onChange={event => setCategory(event.target.value)}>{expenseCategories.map(item => <option key={item}>{item}</option>)}</select></label><label>Keterangan<input required maxLength={160} value={description} onChange={event => setDescription(event.target.value)} placeholder="Contoh: Isi ulang gas untuk pengering"/></label><label>Jumlah (Rp)<input required min="1" max="100000000" step="1" type="number" value={amount} onChange={event => setAmount(event.target.value)} placeholder="150000"/></label><button className="primary-button" disabled={busy}>＋ Simpan pengeluaran</button></form><div className="activity-live-note"><span className="live-dot"/> Total tercatat {money(total)} · daftar diperbarui realtime</div>{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{items.map(item => <article className="record-row expense-row" key={item.id}><span className="expense-icon">↘</span><div className="record-main"><strong>{item.category} · {item.description}</strong><span>Dicatat oleh {item.actorName} · {item.createdAt ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(item.createdAt.toDate()) : 'Baru saja'}</span></div><strong className="expense-amount">− {money(item.amount)}</strong></article>)}</div></section>
 }
 
+export function Payroll() {
+  const [components, setComponents] = useState<PayrollComponent[]>([])
+  const [people, setPeople] = useState<PayrollUser[]>([])
+  const [entries, setEntries] = useState<PayrollEntry[]>([])
+  const [entriesReady, setEntriesReady] = useState(false)
+  const [componentName, setComponentName] = useState('')
+  const [direction, setDirection] = useState<'earning' | 'deduction'>('earning')
+  const [calculation, setCalculation] = useState<'fixed' | 'per_unit'>('fixed')
+  const [unitLabel, setUnitLabel] = useState('')
+  const [componentRate, setComponentRate] = useState('')
+  const [period, setPeriod] = useState('')
+  const [employeeUid, setEmployeeUid] = useState('')
+  const [selected, setSelected] = useState<Record<string, boolean>>({})
+  const [quantities, setQuantities] = useState<Record<string, string>>({})
+  const [rates, setRates] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('Memuat konfigurasi penggajian…')
+  const [error, setError] = useState(false)
+  const savingRef = useRef(false)
+  const actorUid = auth?.currentUser?.uid || ''
+
+  useEffect(() => {
+    if (!db) return
+    const stopComponents = onSnapshot(collection(db, 'payrollComponents'), result => {
+      setComponents(result.docs.map(item => ({ id: item.id, ...item.data() } as PayrollComponent)).sort((a, b) => a.name.localeCompare(b.name, 'id')))
+      setNotice(''); setError(false)
+    }, () => { setNotice('Konfigurasi penggajian gagal dimuat.'); setError(true) })
+    const stopPeople = onSnapshot(collection(db, 'users'), result => {
+      setPeople(result.docs.map(item => ({ id: item.id, displayName: item.data().displayName || 'Akun', email: item.data().email || '', role: item.data().role, active: item.data().active === true } as PayrollUser)).filter(item => item.active && ['owner','employee'].includes(item.role)).sort((a, b) => a.displayName.localeCompare(b.displayName, 'id')))
+    }, () => { setNotice('Daftar akun aktif gagal dimuat.'); setError(true) })
+    const stopEntries = onSnapshot(query(collection(db, 'payrollEntries'), orderBy('updatedAt', 'desc'), limit(300)), result => {
+      setEntries(result.docs.map(item => ({ id: item.id, ...item.data() } as PayrollEntry)))
+      setEntriesReady(true)
+    }, () => { setNotice('Catatan penggajian gagal dimuat. Periksa aturan Firestore.'); setError(true); setEntriesReady(false) })
+    return () => { stopComponents(); stopPeople(); stopEntries() }
+  }, [])
+
+  async function saveComponent(event: React.FormEvent) {
+    event.preventDefault(); if (!db || savingRef.current) return
+    const cleanName = componentName.trim(); const rate = Number(componentRate); const cleanUnit = unitLabel.trim()
+    if (!cleanName || cleanName.length > 80 || !Number.isSafeInteger(rate) || rate < 0 || rate > 100000000 || (calculation === 'per_unit' && (!cleanUnit || cleanUnit.length > 30))) {
+      setNotice('Isi nama komponen, nilai dasar, dan satuan sesuai metode hitung.'); setError(true); return
+    }
+    savingRef.current = true; setBusy(true)
+    try {
+      await addDoc(collection(db, 'payrollComponents'), { name: cleanName, direction, calculation, unitLabel: calculation === 'per_unit' ? cleanUnit : '', rate, active: true, createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
+      setComponentName(''); setUnitLabel(''); setComponentRate(''); setNotice('Komponen penggajian tersimpan.'); setError(false)
+    } catch { setNotice('Komponen gagal disimpan. Periksa hak akses owner.'); setError(true) }
+    finally { savingRef.current = false; setBusy(false) }
+  }
+
+  async function toggleComponent(item: PayrollComponent) {
+    if (!db || savingRef.current) return
+    savingRef.current = true; setBusy(true)
+    try { await updateDoc(doc(db, 'payrollComponents', item.id), { active: !item.active, updatedAt: serverTimestamp() }) }
+    catch { setNotice('Status komponen gagal diubah.'); setError(true) }
+    finally { savingRef.current = false; setBusy(false) }
+  }
+
+  const activeComponents = components.filter(item => item.active)
+  const prepared = activeComponents.filter(item => selected[item.id]).map(item => {
+    const rate = Number(rates[item.id] ?? item.rate)
+    const quantity = item.calculation === 'fixed' ? 1 : Number(quantities[item.id])
+    const amount = Math.round(rate * quantity)
+    return { componentId: item.id, name: item.name, direction: item.direction, calculation: item.calculation, unitLabel: item.unitLabel, quantity, rate, amount }
+  })
+  const totalEarnings = prepared.filter(item => item.direction === 'earning').reduce((sum, item) => sum + item.amount, 0)
+  const totalDeductions = prepared.filter(item => item.direction === 'deduction').reduce((sum, item) => sum + item.amount, 0)
+  const netPay = totalEarnings - totalDeductions
+
+  async function saveEntry(event: React.FormEvent) {
+    event.preventDefault(); if (!db || !actorUid || savingRef.current) return
+    if (!entriesReady) { setNotice('Tunggu sampai catatan periode selesai dimuat.'); setError(false); return }
+    const person = people.find(item => item.id === employeeUid)
+    const invalidLine = prepared.some(item => !Number.isSafeInteger(item.rate) || item.rate < 0 || item.rate > 100000000 || !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > 100000 || !Number.isSafeInteger(item.amount) || item.amount > 100000000)
+    const cleanPeriod = period.trim()
+    if (!cleanPeriod || cleanPeriod.length > 40 || !person || !prepared.length || invalidLine || Math.abs(netPay) > 100000000) {
+      setNotice('Pilih periode, akun aktif, minimal satu komponen, dan nilai yang valid.'); setError(true); return
+    }
+    const id = `${encodeURIComponent(cleanPeriod)}_${employeeUid}`
+    const previous = entries.find(item => item.id === id)
+    if (previous?.status === 'paid') { setNotice('Catatan yang sudah dibayar tidak dapat ditimpa.'); setError(true); return }
+    savingRef.current = true; setBusy(true)
+    try {
+      await setDoc(doc(db, 'payrollEntries', id), {
+        period: cleanPeriod, employeeUid, employeeName: person.displayName, items: prepared,
+        totalEarnings, totalDeductions, netPay, status: 'draft',
+        createdAt: previous?.createdAt || serverTimestamp(), createdBy: previous?.createdBy || actorUid,
+        updatedAt: serverTimestamp(),
+      })
+      setSelected({}); setQuantities({}); setRates({}); setNotice('Draf perhitungan penggajian tersimpan.'); setError(false)
+    } catch { setNotice('Catatan penggajian gagal disimpan. Periksa aturan Firestore.'); setError(true) }
+    finally { savingRef.current = false; setBusy(false) }
+  }
+
+  async function markPaid(entry: PayrollEntry) {
+    if (!db || !actorUid || savingRef.current || entry.status === 'paid') return
+    savingRef.current = true; setBusy(true)
+    try { await updateDoc(doc(db, 'payrollEntries', entry.id), { status: 'paid', paidAt: serverTimestamp(), paidBy: actorUid, updatedAt: serverTimestamp() }) }
+    catch { setNotice('Status pembayaran gaji gagal diperbarui.'); setError(true) }
+    finally { savingRef.current = false; setBusy(false) }
+  }
+
+  return <section className="section-placeholder">
+    <div className="eyebrow"><span className="eyebrow-dot"/> KONFIGURASI OWNER</div><h1>Penggajian</h1>
+    <p>Owner menentukan komponen, cara hitung, nilai, dan catatan periode. Jumlah komponen tidak dibatasi pada daftar baku.</p>
+    <div className="payroll-guidance"><strong>Aturan tetap di tangan owner</strong><span>Komponen baru belum punya nilai sampai Anda mengaturnya. Metode satuan menghitung jumlah × nilai dasar. Metode tetap memakai nilai dasar per periode.</span></div>
+    {notice && <DataNotice text={notice} error={error}/>}
+    <div className="panel payroll-panel"><div className="panel-heading"><div><h2>Komponen penggajian</h2><p>Buat nama dan perlakuan hitung sesuai kebijakan outlet Anda.</p></div></div>
+      <form className="data-form payroll-component-form" onSubmit={saveComponent}>
+        <label>Nama komponen<input required maxLength={80} value={componentName} onChange={event => setComponentName(event.target.value)} placeholder="Nama yang Anda tentukan"/></label>
+        <label>Arah hitung<select value={direction} onChange={event => setDirection(event.target.value as 'earning' | 'deduction')}><option value="earning">Menambah pembayaran</option><option value="deduction">Mengurangi pembayaran</option></select></label>
+        <label>Metode hitung<select value={calculation} onChange={event => setCalculation(event.target.value as 'fixed' | 'per_unit')}><option value="fixed">Nilai tetap per periode</option><option value="per_unit">Jumlah × nilai dasar</option></select></label>
+        {calculation === 'per_unit' && <label>Nama satuan<input required maxLength={30} value={unitLabel} onChange={event => setUnitLabel(event.target.value)} placeholder="Satuan yang Anda tentukan"/></label>}
+        <label>Nilai dasar (Rp)<input required min="0" max="100000000" step="1" type="number" value={componentRate} onChange={event => setComponentRate(event.target.value)} placeholder="0"/></label>
+        <button className="primary-button" disabled={busy}>＋ Tambah komponen</button>
+      </form>
+      <div className="records-list payroll-component-list">{components.length ? components.map(item => <article className="record-row" key={item.id}><div className="record-main"><strong>{item.name}</strong><span>{item.direction === 'earning' ? 'Menambah pembayaran' : 'Mengurangi pembayaran'} · {item.calculation === 'fixed' ? 'tetap per periode' : `per ${item.unitLabel}`} · nilai dasar {money(item.rate)}</span></div><span className={`record-tag ${item.active ? 'good' : 'muted'}`}>{item.active ? 'Aktif' : 'Nonaktif'}</span><button className="secondary-button" disabled={busy} onClick={() => void toggleComponent(item)}>{item.active ? 'Nonaktifkan' : 'Aktifkan'}</button></article>) : <div className="empty-state payroll-empty"><strong>Belum ada komponen</strong><span>Tambahkan komponen yang Anda perlukan. Aplikasi tidak membuat komponen upah default.</span></div>}</div>
+    </div>
+    <div className="panel payroll-panel"><div className="panel-heading"><div><h2>Hitung periode untuk akun</h2><p>Pilih komponen yang berlaku. Total dihitung otomatis dari nilai dan jumlah.</p></div></div>
+      <form className="data-form payroll-entry-form" onSubmit={saveEntry}>
+        <label>Periode / label<input required maxLength={40} value={period} onChange={event => setPeriod(event.target.value)} placeholder="Periode yang Anda tentukan"/></label>
+        <label>Akun aktif<select required value={employeeUid} onChange={event => setEmployeeUid(event.target.value)}><option value="">Pilih akun</option>{people.map(person => <option key={person.id} value={person.id}>{person.displayName} · {person.role === 'owner' ? 'Owner' : 'Karyawan'}</option>)}</select></label>
+        {activeComponents.length ? <div className="payroll-item-picker">{activeComponents.map(item => {
+          const isSelected = selected[item.id] === true
+          const rate = Number(rates[item.id] ?? item.rate)
+          const quantity = item.calculation === 'fixed' ? 1 : Number(quantities[item.id] || 0)
+          const amount = Math.round(rate * quantity)
+          return <article className={`payroll-item-option ${isSelected ? 'selected' : ''}`} key={item.id}>
+            <label className="payroll-check"><input type="checkbox" checked={isSelected} onChange={event => setSelected(current => ({ ...current, [item.id]: event.target.checked }))}/><span>{item.name}</span><small>{item.direction === 'earning' ? 'Menambah' : 'Mengurangi'} · {item.calculation === 'fixed' ? 'tetap' : `per ${item.unitLabel}`}</small></label>
+            {isSelected && <div className="payroll-inputs">{item.calculation === 'per_unit' && <label>Jumlah ({item.unitLabel})<input required min="0.001" max="100000" step="0.001" type="number" value={quantities[item.id] || ''} onChange={event => setQuantities(current => ({ ...current, [item.id]: event.target.value }))}/></label>}<label>Nilai dasar (Rp)<input required min="0" max="100000000" step="1" type="number" value={rates[item.id] ?? String(item.rate)} onChange={event => setRates(current => ({ ...current, [item.id]: event.target.value }))}/></label><strong>{money(amount)}</strong></div>}
+          </article>
+        })}</div> : <div className="payroll-empty-inline">Buat dan aktifkan komponen sebelum menghitung catatan periode.</div>}
+        <div className="payroll-total"><span>Penambah {money(totalEarnings)}</span><span>Pengurang {money(totalDeductions)}</span><strong>Hasil {money(netPay)}</strong></div>
+        <button className="primary-button" disabled={busy || !entriesReady || !activeComponents.length || !people.length}>Simpan draf hitung</button>
+      </form>
+    </div>
+    <div className="panel payroll-panel"><div className="panel-heading"><div><h2>Catatan periode</h2><p>Draf dapat diperbarui. Catatan dibayar disimpan sebagai riwayat.</p></div></div>
+      <div className="payroll-record-list">{entries.length ? entries.map(entry => <article className="payroll-record" key={entry.id}><div className="payroll-record-head"><div><strong>{entry.employeeName}</strong><span>{entry.period} · dibuat {entry.createdAt ? datePayroll(entry.createdAt) : 'baru saja'}</span></div><span className={`record-tag ${entry.status === 'paid' ? 'good' : 'muted'}`}>{entry.status === 'paid' ? 'Dibayar' : 'Draf'}</span></div><div className="payroll-record-lines">{entry.items.map((item,index) => <div className="payroll-record-line" key={`${item.componentId}-${index}`}><span>{item.name}{item.calculation === 'per_unit' ? ` · ${item.quantity} ${item.unitLabel} × ${money(item.rate)}` : ''}</span><strong className={item.direction === 'deduction' ? 'expense-amount' : 'income-amount'}>{item.direction === 'deduction' ? '−' : '+'} {money(item.amount)}</strong></div>)}</div><div className="payroll-record-total"><span>Hasil bersih</span><strong>{money(entry.netPay)}</strong>{entry.status === 'draft' && <button className="secondary-button" disabled={busy} onClick={() => void markPaid(entry)}>Tandai dibayar</button>}</div></article>) : <div className="empty-state payroll-empty"><strong>Belum ada catatan penggajian</strong><span>Catatan akan tersimpan setelah owner menghitung suatu periode.</span></div>}</div>
+    </div>
+    <div className="report-footnote">Catatan penggajian saat ini tersimpan terpisah dari Laporan keuangan. Cara pencatatan payroll sebagai pengeluaran outlet belum ditetapkan.</div>
+  </section>
+}
+
+export function MyPayroll({ uid }: { uid: string }) {
+  const [entries, setEntries] = useState<PayrollEntry[]>([])
+  const [notice, setNotice] = useState('Memuat catatan penggajian…')
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!db || !uid) return
+    return onSnapshot(query(collection(db, 'payrollEntries'), where('employeeUid', '==', uid), limit(100)), result => {
+      const rows = result.docs.map(item => ({ id: item.id, ...item.data() } as PayrollEntry))
+      rows.sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0))
+      setEntries(rows); setNotice(rows.length ? '' : 'Belum ada catatan penggajian untuk akun ini.'); setError(false)
+    }, () => { setNotice('Catatan penggajian gagal dimuat.'); setError(true) })
+  }, [uid])
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> CATATAN PRIBADI</div><h1>Penggajian saya</h1><p>Catatan yang ditampilkan hanya milik akun Anda.</p>{notice && <DataNotice text={notice} error={error}/>}<div className="payroll-record-list employee-payroll-list">{entries.map(entry => <article className="payroll-record" key={entry.id}><div className="payroll-record-head"><div><strong>Periode {entry.period}</strong><span>{entry.status === 'paid' && entry.paidAt ? `Dibayar ${datePayroll(entry.paidAt)}` : 'Menunggu pembayaran'}</span></div><span className={`record-tag ${entry.status === 'paid' ? 'good' : 'muted'}`}>{entry.status === 'paid' ? 'Dibayar' : 'Draf'}</span></div><div className="payroll-record-lines">{entry.items.map((item,index) => <div className="payroll-record-line" key={`${item.componentId}-${index}`}><span>{item.name}{item.calculation === 'per_unit' ? ` · ${item.quantity} ${item.unitLabel} × ${money(item.rate)}` : ''}</span><strong className={item.direction === 'deduction' ? 'expense-amount' : 'income-amount'}>{item.direction === 'deduction' ? '−' : '+'} {money(item.amount)}</strong></div>)}</div><div className="payroll-record-total"><span>Hasil bersih</span><strong>{money(entry.netPay)}</strong></div></article>)}</div></section>
+}
+
+function datePayroll(date: FirestoreTimestamp) { return new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date.toDate()) }
+
 export function FinancialReport() {
   const now = new Date()
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
@@ -341,7 +506,7 @@ export function FinancialReport() {
 }
 
 export function EmptySection({ page, role }: { page: Page; role: Role }) {
-  const descriptions: Record<Page, string> = { Ringkasan: '', Pesanan: 'Buat pesanan dan pantau status cucian outlet.', Pelanggan: 'Simpan kontak dan riwayat transaksi pelanggan.', Pengeluaran: 'Catat biaya operasional harian outlet.', Layanan: 'Atur jenis layanan, tarif, dan estimasi selesai.', Laporan: 'Pantau pemasukan, pengeluaran, dan selisih.', Karyawan: 'Kelola akun kerja dan akses karyawan outlet.', 'Tim & Aktivitas': 'Pantau siapa mengerjakan apa di outlet.' }
+  const descriptions: Record<Page, string> = { Ringkasan: '', Pesanan: 'Buat pesanan dan pantau status cucian outlet.', Pelanggan: 'Simpan kontak dan riwayat transaksi pelanggan.', Pengeluaran: 'Catat biaya operasional harian outlet.', Layanan: 'Atur jenis layanan, tarif, dan estimasi selesai.', Laporan: 'Pantau pemasukan, pengeluaran, dan selisih.', Penggajian: 'Atur komponen dan catatan periode penggajian.', Karyawan: 'Kelola akun kerja dan akses karyawan outlet.', 'Tim & Aktivitas': 'Pantau siapa mengerjakan apa di outlet.' }
   const ownerOnly = ['Layanan', 'Laporan', 'Karyawan'].includes(page)
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> MODUL {role === 'owner' ? 'OWNER' : 'KARYAWAN'}</div><h1>{page}</h1><p>{descriptions[page]}</p><div className="placeholder-card"><span className="placeholder-icon">✳</span><strong>{page} sedang disiapkan</strong><span>{ownerOnly ? 'Menu ini hanya terlihat oleh owner.' : 'Modul operasional akan dihubungkan ke data Firestore pada tahap berikutnya.'}</span></div></section>
 }

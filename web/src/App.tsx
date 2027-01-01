@@ -4,10 +4,10 @@ import { auth, app, firebaseConfigured } from './firebase'
 
 type Role = 'owner' | 'employee'
 type Profile = { displayName?: string; email?: string; role: Role; active: boolean }
-type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Pengeluaran' | 'Layanan' | 'Laporan' | 'Karyawan' | 'Tim & Aktivitas'
-const ownerPages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Pengeluaran', 'Layanan', 'Laporan', 'Karyawan', 'Tim & Aktivitas']
-const employeePages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Pengeluaran', 'Tim & Aktivitas']
-const icons: Record<Page, string> = { Ringkasan: '▦', Pesanan: '◷', Pelanggan: '♙', Pengeluaran: '↘', Layanan: '▤', Laporan: '▥', Karyawan: '♧', 'Tim & Aktivitas': '◉' }
+type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Pengeluaran' | 'Layanan' | 'Laporan' | 'Penggajian' | 'Karyawan' | 'Tim & Aktivitas'
+const ownerPages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Pengeluaran', 'Layanan', 'Laporan', 'Penggajian', 'Karyawan', 'Tim & Aktivitas']
+const employeePages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Pengeluaran', 'Penggajian', 'Tim & Aktivitas']
+const icons: Record<Page, string> = { Ringkasan: '▦', Pesanan: '◷', Pelanggan: '♙', Pengeluaran: '↘', Layanan: '▤', Laporan: '▥', Penggajian: '◎', Karyawan: '♧', 'Tim & Aktivitas': '◉' }
 const Dashboard = lazy(() => import('./Pages').then(module => ({ default: module.Dashboard })))
 const Services = lazy(() => import('./Pages').then(module => ({ default: module.Services })))
 const Customers = lazy(() => import('./Pages').then(module => ({ default: module.Customers })))
@@ -15,6 +15,8 @@ const Orders = lazy(() => import('./Pages').then(module => ({ default: module.Or
 const TeamActivity = lazy(() => import('./Pages').then(module => ({ default: module.TeamActivity })))
 const Expenses = lazy(() => import('./Pages').then(module => ({ default: module.Expenses })))
 const FinancialReport = lazy(() => import('./Pages').then(module => ({ default: module.FinancialReport })))
+const Payroll = lazy(() => import('./Pages').then(module => ({ default: module.Payroll })))
+const MyPayroll = lazy(() => import('./Pages').then(module => ({ default: module.MyPayroll })))
 const EmptySection = lazy(() => import('./Pages').then(module => ({ default: module.EmptySection })))
 const EmployeeManagement = lazy(() => import('./Pages').then(module => ({ default: module.EmployeeManagement })))
 
@@ -70,7 +72,7 @@ function App() {
       <nav className="navigation" aria-label="Navigasi utama">{pages.map((item) => <button className={`nav-item ${activePage === item ? 'active' : ''}`} key={item} onClick={() => setPage(item)}><span className="nav-icon" aria-hidden="true">{icons[item]}</span><span>{item}</span></button>)}</nav>
       <div className="sidebar-bottom"><div className="help-card"><div className="help-bubble">?</div><strong>Butuh bantuan?</strong><span>Panduan penggunaan SmartLaundry</span><span className="help-soon">Hubungi owner outlet</span></div><button className="profile-button" onClick={() => { if (auth) void signOut(auth) }} title="Keluar"><span className="avatar">{(profile.displayName || roleLabel).slice(0, 2).toUpperCase()}</span><span className="profile-copy"><strong>{profile.displayName || roleLabel}</strong><small>{roleLabel} · Keluar</small></span><span className="more">↗</span></button></div>
     </aside>
-    <main className="main-area"><header className="topbar"><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{activePage}</strong></div><div className="top-actions"><div className="today-pill"><span className="calendar-icon">▦</span> {today}</div><span className="role-badge">{roleLabel}</span></div></header><div className="content"><Suspense fallback={<AccessMessage title="Memuat halaman" text="Menyiapkan modul operasional…" />}>{activePage === 'Ringkasan' ? <Dashboard role={profile.role} name={profile.displayName || roleLabel} onPage={setPage} /> : activePage === 'Pesanan' ? <Orders actorName={profile.displayName || roleLabel} /> : activePage === 'Pelanggan' ? <Customers actorName={profile.displayName || roleLabel} /> : activePage === 'Pengeluaran' ? <Expenses actorName={profile.displayName || roleLabel} /> : activePage === 'Layanan' && profile.role === 'owner' ? <Services /> : activePage === 'Laporan' && profile.role === 'owner' ? <FinancialReport /> : activePage === 'Karyawan' && profile.role === 'owner' ? <EmployeeManagement /> : activePage === 'Tim & Aktivitas' ? <TeamActivity /> : <EmptySection page={activePage} role={profile.role} />}</Suspense></div></main>
+    <main className="main-area"><header className="topbar"><div className="breadcrumbs"><span>Workspace</span><b>/</b><strong>{activePage}</strong></div><div className="top-actions"><div className="today-pill"><span className="calendar-icon">▦</span> {today}</div><span className="role-badge">{roleLabel}</span></div></header><div className="content"><Suspense fallback={<AccessMessage title="Memuat halaman" text="Menyiapkan modul operasional…" />}>{activePage === 'Ringkasan' ? <Dashboard role={profile.role} name={profile.displayName || roleLabel} onPage={setPage} /> : activePage === 'Pesanan' ? <Orders actorName={profile.displayName || roleLabel} /> : activePage === 'Pelanggan' ? <Customers actorName={profile.displayName || roleLabel} /> : activePage === 'Pengeluaran' ? <Expenses actorName={profile.displayName || roleLabel} /> : activePage === 'Layanan' && profile.role === 'owner' ? <Services /> : activePage === 'Laporan' && profile.role === 'owner' ? <FinancialReport /> : activePage === 'Penggajian' && profile.role === 'owner' ? <Payroll /> : activePage === 'Penggajian' ? <MyPayroll uid={user.uid} /> : activePage === 'Karyawan' && profile.role === 'owner' ? <EmployeeManagement /> : activePage === 'Tim & Aktivitas' ? <TeamActivity /> : <EmptySection page={activePage} role={profile.role} />}</Suspense></div></main>
   </div>
 }
 

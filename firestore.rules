@@ -3,12 +3,42 @@ service cloud.firestore {
  match /databases/{database}/documents {
   // Assumed models: orders carry total, paid, paidAt, and paidBy for received
   // payments. Expenses are append-only records with category, description,
-  // amount, actor identity, and server-side createdAt.
+  // amount, actor identity, and server-side createdAt. Payroll components hold
+  // owner-defined names, directions, calculation modes, units, and base rates.
+  // Payroll entries snapshot selected components and totals for one account
+  // and period. Only owners can configure or write payroll data.
   function signedIn() { return request.auth != null; }
   function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
   function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && profile().active == true; }
   function owner() { return active() && profile().role == 'owner'; }
   function staff() { return active() && profile().role in ['owner','employee']; }
+  function validPayrollComponent(d) {
+   return d.keys().hasOnly(['name','direction','calculation','unitLabel','rate','active','createdAt','updatedAt'])
+    && d.keys().hasAll(['name','direction','calculation','unitLabel','rate','active','createdAt','updatedAt'])
+    && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+    && d.direction in ['earning','deduction'] && d.calculation in ['fixed','per_unit']
+    && d.unitLabel is string && d.unitLabel.size() <= 30
+    && d.rate is int && d.rate >= 0 && d.rate <= 100000000 && d.active is bool
+    && d.createdAt is timestamp && d.updatedAt is timestamp && d.updatedAt == request.time;
+  }
+  function validPayrollEntry(d) {
+   return d.keys().hasOnly(['period','employeeUid','employeeName','items','totalEarnings','totalDeductions','netPay','status','createdAt','createdBy','updatedAt','paidAt','paidBy'])
+    && d.keys().hasAll(['period','employeeUid','employeeName','items','totalEarnings','totalDeductions','netPay','status','createdAt','createdBy','updatedAt'])
+    && d.period is string && d.period.size() > 0 && d.period.size() <= 40
+    && d.employeeUid is string && d.employeeUid.size() > 0 && d.employeeUid.size() <= 128
+    && d.employeeName is string && d.employeeName.size() > 0 && d.employeeName.size() <= 80
+    && exists(/databases/$(database)/documents/users/$(d.employeeUid))
+    && get(/databases/$(database)/documents/users/$(d.employeeUid)).data.active == true
+    && get(/databases/$(database)/documents/users/$(d.employeeUid)).data.displayName == d.employeeName
+    && d.items is list && d.items.size() > 0 && d.items.size() <= 30
+    && d.totalEarnings is int && d.totalEarnings >= 0 && d.totalEarnings <= 100000000
+    && d.totalDeductions is int && d.totalDeductions >= 0 && d.totalDeductions <= 100000000
+    && d.netPay is int && d.netPay == d.totalEarnings - d.totalDeductions && d.netPay >= -100000000 && d.netPay <= 100000000
+    && d.status in ['draft','paid'] && d.createdAt is timestamp && d.createdBy is string && d.createdBy.size() > 0 && d.createdBy.size() <= 128
+    && d.updatedAt is timestamp && d.updatedAt == request.time
+    && ((d.status == 'draft' && !('paidAt' in d) && !('paidBy' in d))
+        || (d.status == 'paid' && d.paidAt is timestamp && d.paidAt == request.time && d.paidBy is string && d.paidBy == request.auth.uid));
+  }
   function valid(d) {
    return d.keys().hasOnly(['displayName','email','role','active','createdAt']) && d.keys().hasAll(['displayName','email','role','active','createdAt'])
     && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 80
@@ -138,6 +168,33 @@ service cloud.firestore {
    allow read: if staff();
    allow create: if staff() && validExpense(request.resource.data);
    allow update, delete: if false;
+  }
+  match /payrollComponents/{id} {
+   allow read: if owner();
+   allow create: if owner() && validPayrollComponent(request.resource.data) && request.resource.data.createdAt == request.time;
+   allow update: if owner() && validPayrollComponent(request.resource.data)
+    && request.resource.data.createdAt == resource.data.createdAt
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','direction','calculation','unitLabel','rate','active','updatedAt']);
+   allow delete: if false;
+  }
+  match /payrollEntries/{id} {
+   allow read: if owner() || (staff() && resource.data.employeeUid == request.auth.uid);
+   allow create: if owner() && validPayrollEntry(request.resource.data)
+    && request.resource.data.status == 'draft' && request.resource.data.createdAt == request.time
+    && request.resource.data.createdBy == request.auth.uid;
+   allow update: if owner() && validPayrollEntry(request.resource.data)
+    && request.resource.data.createdAt == resource.data.createdAt
+    && request.resource.data.createdBy == resource.data.createdBy
+    && request.resource.data.period == resource.data.period
+    && request.resource.data.employeeUid == resource.data.employeeUid
+    && request.resource.data.employeeName == resource.data.employeeName
+    && resource.data.status == 'draft'
+    && ((request.resource.data.status == 'draft'
+         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paidAt','paidBy'])
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items','totalEarnings','totalDeductions','netPay','updatedAt']))
+      || (request.resource.data.status == 'paid'
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paidAt','paidBy','updatedAt'])));
+   allow delete: if false;
   }
   match /{document=**} { allow read, write: if false; }
  }

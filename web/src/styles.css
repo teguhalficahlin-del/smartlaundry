@@ -54,6 +54,7 @@ body{min-width:320px;background:#edf4f7;color:var(--ink)}
   .top-actions{gap:8px}.today-pill{height:34px;width:34px;padding:0;justify-content:center;background:#173a46;border-color:#28545e;color:#c9e5e8}.role-badge{padding:7px 9px;font-size:10px}.mobile-signout{display:grid;place-items:center;width:38px;height:38px;border:1px solid #2a5962;border-radius:11px;background:#17414c;color:#aef5f0;font-size:17px}
   .content{padding:22px 14px calc(28px + env(safe-area-inset-bottom));max-width:760px}
   .welcome-row{align-items:flex-start;gap:12px;margin-bottom:18px;flex-wrap:wrap}.welcome-row h1,.section-placeholder h1{font-size:23px;line-height:1.2;letter-spacing:-.5px}.welcome-row p,.section-placeholder>p{font-size:13px;line-height:1.5;color:#6d838c}.welcome-row>div:first-child{min-width:0;flex:1}
+  .welcome-row .wave{display:none}
   .welcome-actions{flex-direction:row;align-items:center;gap:8px;width:100%;margin-top:3px}.welcome-actions .primary-button,.welcome-actions .secondary-button{height:46px;flex:1;justify-content:center;padding:0 10px;font-size:12px;white-space:normal}
   .eyebrow{font-size:10px;letter-spacing:1.1px;color:#397884}
   .metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric-card{min-height:126px;padding:13px 12px;border-radius:14px}.metric-title{font-size:12px;color:#59717a}.metric-value{font-size:22px}.metric-value small{font-size:11px}.metric-note{font-size:10px;line-height:1.35}.metric-icon{width:32px;height:32px;border-radius:10px;font-size:16px;margin-bottom:9px}

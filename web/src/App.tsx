@@ -9,7 +9,7 @@ type Service = { id: string; name: string; unit: 'kg' | 'item'; price: number; d
 type Customer = { id: string; name: string; phone: string; notes?: string }
 type Order = { id: string; customerId?: string; customerName: string; serviceId?: string; serviceName: string; weightKg?: number; quantity?: number; total: number; status: string; paid?: boolean; paidAt?: FirestoreTimestamp; paidBy?: string; notes?: string; createdAt?: FirestoreTimestamp; createdBy?: string }
 type Expense = { id: string; category: string; description: string; amount: number; actorUid: string; actorName: string; createdAt?: FirestoreTimestamp }
-type Activity = { id: string; actorUid: string; actorName: string; action: string; orderId: string; customerName: string; detail: string; createdAt?: Timestamp }
+type Activity = { id: string; actorUid: string; actorName: string; action: string; orderId?: string; expenseId?: string; customerName?: string; detail: string; createdAt?: Timestamp }
 type Page = 'Ringkasan' | 'Pesanan' | 'Pelanggan' | 'Pengeluaran' | 'Layanan' | 'Laporan' | 'Karyawan' | 'Tim & Aktivitas'
 const ownerPages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Pengeluaran', 'Layanan', 'Laporan', 'Karyawan', 'Tim & Aktivitas']
 const employeePages: Page[] = ['Ringkasan', 'Pesanan', 'Pelanggan', 'Pengeluaran', 'Tim & Aktivitas']
@@ -255,7 +255,7 @@ function TeamActivity() {
       setError(false)
     }, () => { setNotice('Aktivitas gagal dimuat. Periksa koneksi atau aturan akses Firestore.'); setError(true) })
   }, [])
-  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> PEMANTAUAN OUTLET</div><h1>Tim & Aktivitas</h1><p>Catatan realtime tentang siapa mengerjakan apa di outlet.</p><div className="activity-live-note"><span className="live-dot"/> Aktivitas terbaru tersinkron realtime · menampilkan hingga 100 kejadian</div>{notice && <DataNotice text={notice} error={error}/>}<div className="activity-list">{items.map(item => <article className="activity-row" key={item.id}><span className="avatar">{item.actorName.slice(0,2).toUpperCase()}</span><div className="activity-copy"><strong>{item.actorName}</strong><span>{item.detail}</span><small>{item.customerName} · Pesanan #{item.orderId.slice(0,6).toUpperCase()}</small></div><time>{item.createdAt ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(item.createdAt.toDate()) : 'Baru saja'}</time></article>)}</div></section>
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> PEMANTAUAN OUTLET</div><h1>Tim & Aktivitas</h1><p>Catatan realtime tentang siapa mengerjakan apa di outlet.</p><div className="activity-live-note"><span className="live-dot"/> Aktivitas terbaru tersinkron realtime · menampilkan hingga 100 kejadian</div>{notice && <DataNotice text={notice} error={error}/>}<div className="activity-list">{items.map(item => <article className="activity-row" key={item.id}><span className="avatar">{item.actorName.slice(0,2).toUpperCase()}</span><div className="activity-copy"><strong>{item.actorName}</strong><span>{item.detail}</span><small>{item.action === 'expense_created' ? `Pengeluaran · Referensi #${item.expenseId?.slice(0,6).toUpperCase()}` : `${item.customerName} · Pesanan #${item.orderId?.slice(0,6).toUpperCase()}`}</small></div><time>{item.createdAt ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(item.createdAt.toDate()) : 'Baru saja'}</time></article>)}</div></section>
 }
 
 const expenseCategories = ['Gas', 'Listrik', 'Air', 'Deterjen & bahan', 'Perawatan alat', 'Transportasi', 'Lainnya']
@@ -283,7 +283,11 @@ function Expenses({ actorName }: { actorName: string }) {
     }
     setBusy(true); setNotice('')
     try {
-      await addDoc(collection(db, 'expenses'), { category, description: cleanDescription, amount: parsed, actorUid: auth.currentUser.uid, actorName, createdAt: serverTimestamp() })
+      const batch = writeBatch(db)
+      const expenseRef = doc(collection(db, 'expenses'))
+      batch.set(expenseRef, { category, description: cleanDescription, amount: parsed, actorUid: auth.currentUser.uid, actorName, createdAt: serverTimestamp() })
+      batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'expense_created', expenseId: expenseRef.id, detail: `Mencatat pengeluaran ${category} · ${money(parsed)}`, createdAt: serverTimestamp() })
+      await batch.commit()
       setDescription(''); setAmount(''); setNotice('Pengeluaran berhasil dicatat.'); setError(false)
     } catch { setNotice('Pengeluaran gagal disimpan. Pastikan akun aktif dan coba lagi.'); setError(true) }
     finally { setBusy(false) }

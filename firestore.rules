@@ -48,24 +48,32 @@ service cloud.firestore {
     && d.createdAt == request.time;
   }
   function validActivity(d) {
-   return d.keys().hasOnly(['actorUid','actorName','action','orderId','customerName','detail','createdAt'])
-    && d.keys().hasAll(['actorUid','actorName','action','orderId','customerName','detail','createdAt'])
+   return d.keys().hasOnly(['actorUid','actorName','action','orderId','expenseId','customerName','detail','createdAt'])
+    && d.keys().hasAll(['actorUid','actorName','action','detail','createdAt'])
     && d.actorUid == request.auth.uid && d.actorName == profile().displayName
     && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
-    && d.action in ['order_created','status_changed','payment_changed']
-    && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
-    && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
     && d.detail is string && d.detail.size() > 0 && d.detail.size() <= 240
     && d.createdAt == request.time
-    && existsAfter(/databases/$(database)/documents/orders/$(d.orderId))
-    && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.customerName == d.customerName
-    && ((d.action == 'order_created' && !exists(/databases/$(database)/documents/orders/$(d.orderId))
-         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.createdBy == d.actorUid
-         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued')
-     || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
-         && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
-     || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
-         && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid));
+    && ((d.action in ['order_created','status_changed','payment_changed']
+         && d.keys().hasAll(['orderId','customerName'])
+         && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
+         && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
+         && existsAfter(/databases/$(database)/documents/orders/$(d.orderId))
+         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.customerName == d.customerName
+         && ((d.action == 'order_created' && !exists(/databases/$(database)/documents/orders/$(d.orderId))
+              && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.createdBy == d.actorUid
+              && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued')
+          || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+              && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
+          || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+              && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid)))
+     || (d.action == 'expense_created' && d.keys().hasAll(['expenseId'])
+         && d.expenseId is string && d.expenseId.size() > 0 && d.expenseId.size() <= 128
+         && !exists(/databases/$(database)/documents/expenses/$(d.expenseId))
+         && existsAfter(/databases/$(database)/documents/expenses/$(d.expenseId))
+         && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.actorUid == d.actorUid
+         && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.actorName == d.actorName
+         && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.createdAt == request.time));
   }
   match /users/{uid} {
    allow read: if signedIn() && (request.auth.uid == uid || owner());

@@ -79,16 +79,31 @@ function orderWhatsAppUrl(order: Order, phone: string) {
   if (number.length < 8 || number.length > 15) return null
 
   const stage = statusNames[order.status] || order.status
-  const stageUpdates: Record<string, string> = {
-    queued: 'Pesanan Anda sudah masuk antrean kami.',
-    washing: 'Pesanan Anda sedang dalam proses pencucian.',
-    drying: 'Pesanan Anda sedang dalam proses pengeringan dan setrika.',
-    ready: 'Pesanan Anda sudah siap diambil di outlet.',
-    completed: 'Pesanan Anda telah selesai diserahkan. Terima kasih sudah menggunakan layanan kami.',
-    cancelled: 'Pesanan Anda dibatalkan. Silakan hubungi kami jika memerlukan bantuan.',
+  const stageKey = `${order.status} ${stage}`.toLocaleLowerCase('id-ID')
+  const orderCode = `#${order.id.slice(0, 6).toUpperCase()}`
+  let stageMessage: string
+  if (stageKey.includes('batal') || stageKey.includes('cancel')) {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} dibatalkan. Jika Kakak perlu bantuan, silakan kabari kami ya.`
+  } else if (stageKey.includes('selesai') || stageKey.includes('completed')) {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sudah selesai diserahkan. Semoga hasilnya sesuai harapan 😊`
+  } else if ((stageKey.includes('siap') && stageKey.includes('ambil')) || order.status === 'ready') {
+    const paymentMessage = order.paid ? '' : ' Pembayaran bisa diselesaikan saat pengambilan.'
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sudah siap diambil 😊 Totalnya ${money(order.total)}. Silakan mampir saat sempat.${paymentMessage}`
+  } else if (stageKey.includes('kering') && stageKey.includes('setrika')) {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sedang kami proses di tahap pengeringan dan setrika. Kami kabari lagi saat siap diambil.`
+  } else if (stageKey.includes('kering')) {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sedang kami keringkan. Kami kabari lagi saat siap diambil.`
+  } else if (stageKey.includes('setrika')) {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sedang kami setrika. Kami kabari lagi saat siap diambil.`
+  } else if (stageKey.includes('cuci') || stageKey.includes('wash')) {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sedang kami proses di tahap pencucian. Kami kabari lagi saat siap diambil.`
+  } else if (stageKey.includes('antre') || stageKey.includes('antri') || order.status === 'queued') {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sudah masuk antrean kami. Kami kabari lagi saat siap diambil.`
+  } else {
+    stageMessage = `Pesanan ${order.serviceName} ${orderCode} sedang kami kerjakan di tahap ${stage}. Kami kabari lagi saat siap diambil.`
   }
-  const stageMessage = stageUpdates[order.status] || `Pesanan Anda saat ini berada di tahap ${stage}.`
-  const message = `Halo ${order.customerName}, informasi pesanan #${order.id.slice(0, 6).toUpperCase()} (${order.serviceName}). ${stageMessage} Total ${money(order.total)}. Pembayaran ${order.paid ? 'lunas' : 'belum lunas'}. Terima kasih.`
+  const closing = stageKey.includes('siap') && stageKey.includes('ambil') ? 'Terima kasih!' : 'Terima kasih sudah mempercayakan layanan kepada kami 😊'
+  const message = `Halo Kak ${order.customerName},\n\n${stageMessage}\n\n${closing}`
   return `https://wa.me/${number}?text=${encodeURIComponent(message)}`
 }
 function DataNotice({ text, error = false }: { text: string; error?: boolean }) { return <div className={`data-notice ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{text}</div> }

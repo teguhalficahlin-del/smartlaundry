@@ -87,42 +87,73 @@ service cloud.firestore {
     && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
     && d.createdAt == request.time;
   }
+  function validOrderAdjustment(d) {
+   return d.keys().hasOnly(['orderId','orderCode','customerName','kind','amount','reason','actorUid','actorName','createdAt'])
+    && d.keys().hasAll(['orderId','orderCode','customerName','kind','amount','reason','actorUid','actorName','createdAt'])
+    && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
+    && d.orderCode is string && d.orderCode.size() == 6
+    && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
+    && exists(/databases/$(database)/documents/orders/$(d.orderId))
+    && ('paid' in get(/databases/$(database)/documents/orders/$(d.orderId)).data)
+    && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid == true
+    && d.kind in ['additional_income','refund']
+    && d.amount is int && d.amount > 0 && d.amount <= 100000000
+    && d.reason is string && d.reason.size() > 0 && d.reason.size() <= 240
+    && d.actorUid == request.auth.uid && d.actorName == profile().displayName
+    && d.createdAt == request.time;
+  }
+  function validOrderActivity(d) {
+   return d.action in ['order_created','status_changed','payment_changed','order_updated']
+    && d.keys().hasAll(['orderId','customerName'])
+    && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
+    && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
+    && existsAfter(/databases/$(database)/documents/orders/$(d.orderId))
+    && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.customerName == d.customerName
+    && ((d.action == 'order_created' && !exists(/databases/$(database)/documents/orders/$(d.orderId))
+         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.createdBy == d.actorUid
+         && (getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued'
+             || (('workflowSteps' in getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data) && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.workflowSteps[0])))
+      || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+          && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
+      || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
+          && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid)
+      || (d.action == 'order_updated' && owner() && exists(/databases/$(database)/documents/orders/$(d.orderId))
+          && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.diff(get(/databases/$(database)/documents/orders/$(d.orderId)).data).affectedKeys().hasAny(['customerId','customerName','weightKg','quantity','total','notes'])));
+  }
+  function validCustomerActivity(d) {
+   return d.action == 'customer_updated' && d.keys().hasAll(['customerId'])
+    && d.customerId is string && d.customerId.size() > 0 && d.customerId.size() <= 128
+    && exists(/databases/$(database)/documents/customers/$(d.customerId))
+    && existsAfter(/databases/$(database)/documents/customers/$(d.customerId))
+    && getAfter(/databases/$(database)/documents/customers/$(d.customerId)).data.diff(get(/databases/$(database)/documents/customers/$(d.customerId)).data).affectedKeys().hasAny(['name','phone','notes']);
+  }
+  function validExpenseActivity(d) {
+   return d.action == 'expense_created' && d.keys().hasAll(['expenseId'])
+    && d.expenseId is string && d.expenseId.size() > 0 && d.expenseId.size() <= 128
+    && !exists(/databases/$(database)/documents/expenses/$(d.expenseId))
+    && existsAfter(/databases/$(database)/documents/expenses/$(d.expenseId))
+    && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.actorUid == d.actorUid
+    && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.actorName == d.actorName
+    && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.createdAt == request.time;
+  }
+  function validAdjustmentActivity(d) {
+   return d.action == 'payment_adjustment' && owner() && d.keys().hasAll(['orderId','customerName','adjustmentId'])
+    && d.adjustmentId is string && d.adjustmentId.size() > 0 && d.adjustmentId.size() <= 128
+    && existsAfter(/databases/$(database)/documents/orderAdjustments/$(d.adjustmentId))
+    && getAfter(/databases/$(database)/documents/orderAdjustments/$(d.adjustmentId)).data.orderId == d.orderId
+    && getAfter(/databases/$(database)/documents/orderAdjustments/$(d.adjustmentId)).data.customerName == d.customerName
+    && getAfter(/databases/$(database)/documents/orderAdjustments/$(d.adjustmentId)).data.actorUid == d.actorUid
+    && getAfter(/databases/$(database)/documents/orderAdjustments/$(d.adjustmentId)).data.actorName == d.actorName
+    && getAfter(/databases/$(database)/documents/orderAdjustments/$(d.adjustmentId)).data.createdAt == request.time;
+  }
   function validActivity(d) {
-   return d.keys().hasOnly(['actorUid','actorName','action','orderId','expenseId','customerId','customerName','detail','createdAt'])
+   return d.keys().hasOnly(['actorUid','actorName','action','orderId','expenseId','adjustmentId','customerId','customerName','detail','createdAt'])
     && d.keys().hasAll(['actorUid','actorName','action','detail','createdAt'])
     && d.actorUid == request.auth.uid && d.actorName == profile().displayName
     && d.actorName is string && d.actorName.size() > 0 && d.actorName.size() <= 80
-    && d.detail is string && d.detail.size() > 0 && d.detail.size() <= 240
+    && d.action is string && d.detail is string && d.detail.size() > 0 && d.detail.size() <= 240
     && d.createdAt == request.time
-    && (d.action in ['order_created','status_changed','payment_changed','order_updated']
-         && d.keys().hasAll(['orderId','customerName'])
-         && d.orderId is string && d.orderId.size() > 0 && d.orderId.size() <= 128
-         && d.customerName is string && d.customerName.size() > 0 && d.customerName.size() <= 120
-         && existsAfter(/databases/$(database)/documents/orders/$(d.orderId))
-         && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.customerName == d.customerName
-         && ((d.action == 'order_created' && !exists(/databases/$(database)/documents/orders/$(d.orderId))
-              && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.createdBy == d.actorUid
-              && (getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == 'queued'
-                  || (('workflowSteps' in getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data)
-                      && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status == getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.workflowSteps[0])))
-          || (d.action == 'status_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
-              && get(/databases/$(database)/documents/orders/$(d.orderId)).data.status != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.status)
-          || (d.action == 'payment_changed' && exists(/databases/$(database)/documents/orders/$(d.orderId))
-              && get(/databases/$(database)/documents/orders/$(d.orderId)).data.paid != getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.paid)
-          || (d.action == 'order_updated' && exists(/databases/$(database)/documents/orders/$(d.orderId))
-              && getAfter(/databases/$(database)/documents/orders/$(d.orderId)).data.diff(get(/databases/$(database)/documents/orders/$(d.orderId)).data).affectedKeys().hasAny(['customerId','customerName','weightKg','quantity','total','notes'])))
-     || (d.action == 'customer_updated' && d.keys().hasAll(['customerId'])
-         && d.customerId is string && d.customerId.size() > 0 && d.customerId.size() <= 128
-         && exists(/databases/$(database)/documents/customers/$(d.customerId))
-         && existsAfter(/databases/$(database)/documents/customers/$(d.customerId))
-         && getAfter(/databases/$(database)/documents/customers/$(d.customerId)).data.diff(get(/databases/$(database)/documents/customers/$(d.customerId)).data).affectedKeys().hasAny(['name','phone','notes']))
-     || (d.action == 'expense_created' && d.keys().hasAll(['expenseId'])
-         && d.expenseId is string && d.expenseId.size() > 0 && d.expenseId.size() <= 128
-         && !exists(/databases/$(database)/documents/expenses/$(d.expenseId))
-         && existsAfter(/databases/$(database)/documents/expenses/$(d.expenseId))
-         && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.actorUid == d.actorUid
-         && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.actorName == d.actorName
-         && getAfter(/databases/$(database)/documents/expenses/$(d.expenseId)).data.createdAt == request.time));
+    && (validOrderActivity(d) || validCustomerActivity(d) || validExpenseActivity(d) || validAdjustmentActivity(d));
   }
   match /users/{uid} {
    allow read: if signedIn() && (request.auth.uid == uid || owner());
@@ -152,12 +183,20 @@ service cloud.firestore {
   match /orders/{id} {
    allow read: if staff();
    allow create: if staff() && validOrder(request.resource.data) && validOrderTotal(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
-   allow update: if staff() && validOrder(request.resource.data) && (owner() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','customerId','customerName','weightKg','quantity','total','updatedAt']))
+   allow update: if staff() && validOrder(request.resource.data)
+    && (owner()
+      ? (('paid' in resource.data && resource.data.paid == true)
+          ? request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+          : request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','customerId','customerName','weightKg','quantity','total','serviceId','serviceName','updatedAt']))
+      : request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','updatedAt']))
+    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['paid','paidAt','paidBy'])
+        || ((!('paid' in resource.data) || resource.data.paid == false) && request.resource.data.paid == true
+            && request.resource.data.paidAt == request.time && request.resource.data.paidBy == request.auth.uid))
     && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['weightKg','quantity','total','serviceId']) || validOrderTotal(request.resource.data))
     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid','paidAt','paidBy','notes','dueAt','weightKg','quantity','total','customerId','customerName','serviceId','serviceName','updatedAt'])
     && request.resource.data.createdBy == resource.data.createdBy
     && request.resource.data.createdAt == resource.data.createdAt;
-   allow delete: if owner();
+   allow delete: if owner() && (!('paid' in resource.data) || resource.data.paid == false);
   }
   match /activities/{id} {
    allow read: if staff();
@@ -167,6 +206,12 @@ service cloud.firestore {
   match /expenses/{id} {
    allow read: if staff();
    allow create: if staff() && validExpense(request.resource.data);
+   allow update, delete: if false;
+  }
+  match /orderAdjustments/{id} {
+   allow read: if owner();
+   allow create: if owner() && validOrderAdjustment(request.resource.data)
+    && request.resource.data.createdAt == request.time;
    allow update, delete: if false;
   }
   match /payrollComponents/{id} {

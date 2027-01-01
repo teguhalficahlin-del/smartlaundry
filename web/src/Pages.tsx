@@ -11,7 +11,8 @@ type Service = { id: string; name: string; unit: string; price: number; duration
 type Customer = { id: string; name: string; phone: string; notes?: string }
 type Order = { id: string; customerId?: string; customerName: string; serviceId?: string; serviceName: string; serviceUnit?: string; workflowSteps?: string[]; weightKg?: number; quantity?: number; total: number; status: string; paid?: boolean; paidAt?: FirestoreTimestamp; paidBy?: string; notes?: string; createdAt?: FirestoreTimestamp; createdBy?: string }
 type Expense = { id: string; category: string; description: string; amount: number; actorUid: string; actorName: string; createdAt?: FirestoreTimestamp }
-type Activity = { id: string; actorUid: string; actorName: string; action: string; orderId?: string; expenseId?: string; customerId?: string; customerName?: string; detail: string; createdAt?: Timestamp }
+type OrderAdjustment = { id: string; orderId: string; orderCode: string; customerName: string; kind: 'additional_income' | 'refund'; amount: number; reason: string; actorUid: string; actorName: string; createdAt?: FirestoreTimestamp }
+type Activity = { id: string; actorUid: string; actorName: string; action: string; orderId?: string; expenseId?: string; adjustmentId?: string; customerId?: string; customerName?: string; detail: string; createdAt?: Timestamp }
 type PayrollComponent = { id: string; name: string; direction: 'earning' | 'deduction'; calculation: 'fixed' | 'per_unit'; unitLabel: string; rate: number; active: boolean }
 type PayrollItem = { componentId: string; name: string; direction: 'earning' | 'deduction'; calculation: 'fixed' | 'per_unit'; unitLabel: string; quantity: number; rate: number; amount: number }
 type PayrollEntry = { id: string; period: string; employeeUid: string; employeeName: string; items: PayrollItem[]; totalEarnings: number; totalDeductions: number; netPay: number; status: 'draft' | 'paid'; createdAt?: FirestoreTimestamp; createdBy: string; updatedAt?: FirestoreTimestamp; paidAt?: FirestoreTimestamp; paidBy?: string }
@@ -22,6 +23,7 @@ export function Dashboard({ role, name, onPage }: { role: Role; name: string; on
   const [orders, setOrders] = useState<Order[]>([])
   const [paymentsToday, setPaymentsToday] = useState<Order[]>([])
   const [expenses, setExpenses] = useState<Expense[]>([])
+  const [adjustmentsToday, setAdjustmentsToday] = useState<OrderAdjustment[]>([])
   const [notice, setNotice] = useState('Memuat data operasional…')
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -31,6 +33,12 @@ export function Dashboard({ role, name, onPage }: { role: Role; name: string; on
       setNotice(''); setFailed(false)
     }, () => { setNotice('Data Ringkasan gagal dimuat. Periksa koneksi dan akses Firestore.'); setFailed(true) })
   }, [])
+  useEffect(() => {
+    if (!db || !owner) return
+    const start = new Date(); start.setHours(0, 0, 0, 0)
+    const end = new Date(start); end.setDate(end.getDate() + 1)
+    return onSnapshot(query(collection(db, 'orderAdjustments'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end))), result => setAdjustmentsToday(result.docs.map(item => ({ id: item.id, ...item.data() } as OrderAdjustment))), () => { setNotice('Penyesuaian pembayaran hari ini gagal dimuat.'); setFailed(true) })
+  }, [owner])
   useEffect(() => {
     if (!db) return
     return onSnapshot(query(collection(db, 'expenses'), orderBy('createdAt', 'desc'), limit(500)), result => setExpenses(result.docs.map(item => ({ id: item.id, ...item.data() } as Expense))), () => { setNotice('Data pengeluaran gagal dimuat. Periksa koneksi dan akses Firestore.'); setFailed(true) })
@@ -46,9 +54,9 @@ export function Dashboard({ role, name, onPage }: { role: Role; name: string; on
   const processing = orders.filter(order => order.workflowSteps?.length ? order.status !== order.workflowSteps[0] && order.status !== order.workflowSteps[order.workflowSteps.length - 1] && !['completed','cancelled'].includes(order.status) : ['washing','drying'].includes(order.status)).length
   const ready = orders.filter(order => (order.workflowSteps?.[order.workflowSteps.length - 1] || 'ready') === order.status && (!order.workflowSteps?.length || !['completed','cancelled'].includes(order.status))).length
   const incomeOrders = new Map([...orders, ...paymentsToday].filter(order => order.paid && (((order.paidAt || order.createdAt)?.toDate().getTime() || 0) >= todayStart.getTime())).map(order => [order.id, order]))
-  const income = [...incomeOrders.values()].reduce((total, order) => total + order.total, 0)
+  const income = [...incomeOrders.values()].reduce((total, order) => total + order.total, 0) + adjustmentsToday.filter(item => item.kind === 'additional_income').reduce((total, item) => total + item.amount, 0)
   const todayExpenses = expenses.filter(item => (item.createdAt?.toDate().getTime() || 0) >= todayStart.getTime())
-  const expenseTotal = todayExpenses.reduce((total, item) => total + item.amount, 0)
+  const expenseTotal = todayExpenses.reduce((total, item) => total + item.amount, 0) + adjustmentsToday.filter(item => item.kind === 'refund').reduce((total, item) => total + item.amount, 0)
   const stageCounts = new Map<string, number>()
   orders.filter(order => !['completed','cancelled'].includes(order.status)).forEach(order => stageCounts.set(statusNames[order.status] || order.status, (stageCounts.get(statusNames[order.status] || order.status) || 0) + 1))
   const formatCount = (value: number) => new Intl.NumberFormat('id-ID').format(value)
@@ -138,10 +146,11 @@ export function Customers({ actorName }: { actorName: string }) {
   return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> DATA OUTLET</div><h1>Pelanggan</h1><p>Simpan kontak pelanggan untuk mempercepat pembuatan dan pencarian pesanan.</p><form className="data-form customer-form" onSubmit={save}><label>Nama pelanggan<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder="Nama lengkap"/></label><label>Nomor telepon<input maxLength={30} value={phone} onChange={e => setPhone(e.target.value)} placeholder="08xxxxxxxxxx"/></label><label>Catatan singkat<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy}>{editingId ? 'Simpan perubahan pelanggan' : '＋ Simpan pelanggan'}</button>{editingId && <button type="button" className="secondary-button" disabled={busy} onClick={cancelEdit}>Batal edit</button>}</form>{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{items.map(item => <article className="record-row" key={item.id}><span className="avatar">{item.name.slice(0, 2).toUpperCase()}</span><div className="record-main"><strong>{item.name}</strong><span>{item.phone || 'Nomor telepon belum diisi'}{item.notes ? ` · ${item.notes}` : ''}</span></div><button className="secondary-button" disabled={busy} onClick={() => beginEdit(item)}>Edit</button></article>)}</div></section>
 }
 
-export function Orders({ actorName }: { actorName: string }) {
+export function Orders({ role, actorName }: { role: Role; actorName: string }) {
   const [orders, setOrders] = useState<Order[]>([]); const [customers, setCustomers] = useState<Customer[]>([]); const [services, setServices] = useState<Service[]>([])
   const [customerId, setCustomerId] = useState(''); const [serviceId, setServiceId] = useState(''); const [amount, setAmount] = useState('1'); const [notes, setNotes] = useState('')
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null); const [editCustomerId, setEditCustomerId] = useState(''); const [editAmount, setEditAmount] = useState('1'); const [editNotes, setEditNotes] = useState('')
+  const [adjustingOrderId, setAdjustingOrderId] = useState<string | null>(null); const [adjustmentKind, setAdjustmentKind] = useState<OrderAdjustment['kind']>('additional_income'); const [adjustmentAmount, setAdjustmentAmount] = useState(''); const [adjustmentReason, setAdjustmentReason] = useState('')
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('Memuat pesanan…'); const [error, setError] = useState(false)
   const savingRef = useRef(false)
   async function load() {
@@ -187,14 +196,14 @@ export function Orders({ actorName }: { actorName: string }) {
   }
   async function togglePaid(order: Order) {
     if (!db) return
+    if (order.paid) { setNotice('Pembayaran lunas tidak dapat dibatalkan. Catat pengembalian dana melalui penyesuaian owner.'); setError(true); return }
     if (savingRef.current) return
     savingRef.current = true; setBusy(true)
     try {
       if (!auth?.currentUser) throw new Error('Sesi berakhir')
-      const paid = !order.paid
       const batch = writeBatch(db)
-      batch.update(doc(db, 'orders', order.id), { paid, ...(paid ? { paidAt: serverTimestamp(), paidBy: auth.currentUser.uid } : { paidAt: deleteField(), paidBy: deleteField() }), updatedAt: serverTimestamp() })
-      batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'payment_changed', orderId: order.id, customerName: order.customerName, detail: paid ? 'Menandai pembayaran lunas' : 'Mengubah pembayaran menjadi belum lunas', createdAt: serverTimestamp() })
+      batch.update(doc(db, 'orders', order.id), { paid: true, paidAt: serverTimestamp(), paidBy: auth.currentUser.uid, updatedAt: serverTimestamp() })
+      batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'payment_changed', orderId: order.id, customerName: order.customerName, detail: 'Menandai pembayaran lunas', createdAt: serverTimestamp() })
       await batch.commit(); await load()
     }
     catch { setNotice('Status pembayaran gagal diperbarui.'); setError(true) }
@@ -202,6 +211,22 @@ export function Orders({ actorName }: { actorName: string }) {
   }
   function beginEditOrder(order: Order) { setEditingOrderId(order.id); setEditCustomerId(order.customerId || customers.find(c => c.name === order.customerName)?.id || ''); setEditAmount(String(order.weightKg ?? order.quantity ?? 1)); setEditNotes(order.notes || ''); setNotice(''); setError(false) }
   function cancelEditOrder() { setEditingOrderId(null); setEditCustomerId(''); setEditAmount('1'); setEditNotes('') }
+  function beginAdjustment(order: Order) { setAdjustingOrderId(order.id); setAdjustmentKind('additional_income'); setAdjustmentAmount(''); setAdjustmentReason(''); setNotice(''); setError(false) }
+  function cancelAdjustment() { setAdjustingOrderId(null); setAdjustmentAmount(''); setAdjustmentReason('') }
+  async function saveAdjustment(event: React.FormEvent, order: Order) {
+    event.preventDefault(); if (!db || !auth?.currentUser || role !== 'owner') return
+    if (savingRef.current) return
+    const parsed = Number(adjustmentAmount); const reason = adjustmentReason.trim()
+    if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 100000000 || !reason || reason.length > 240) { setNotice('Masukkan nominal bulat yang valid dan alasan koreksi (maksimal 240 karakter).'); setError(true); return }
+    savingRef.current = true; setBusy(true); setNotice('')
+    try {
+      const batch = writeBatch(db); const adjustmentRef = doc(collection(db, 'orderAdjustments'))
+      batch.set(adjustmentRef, { orderId: order.id, orderCode: order.id.slice(0, 6).toUpperCase(), customerName: order.customerName, kind: adjustmentKind, amount: parsed, reason, actorUid: auth.currentUser.uid, actorName, createdAt: serverTimestamp() })
+      batch.set(doc(collection(db, 'activities')), { actorUid: auth.currentUser.uid, actorName, action: 'payment_adjustment', orderId: order.id, customerName: order.customerName, adjustmentId: adjustmentRef.id, detail: `${adjustmentKind === 'additional_income' ? 'Mencatat penerimaan tambahan' : 'Mencatat pengembalian dana'} · ${money(parsed)} · ${reason}`, createdAt: serverTimestamp() })
+      await batch.commit(); cancelAdjustment(); setNotice('Penyesuaian pembayaran tercatat.'); setError(false)
+    } catch { setNotice('Penyesuaian gagal dicatat. Periksa aturan Firestore dan coba lagi.'); setError(true) }
+    finally { savingRef.current = false; setBusy(false) }
+  }
   async function saveOrderEdit(event: React.FormEvent, order: Order) {
     event.preventDefault(); if (!db || !auth?.currentUser) return
     if (savingRef.current) return
@@ -220,7 +245,7 @@ export function Orders({ actorName }: { actorName: string }) {
     } catch { setNotice('Detail pesanan gagal diperbarui. Pastikan hak akses dan aturan Firestore tersedia.'); setError(true) }
     finally { savingRef.current = false; setBusy(false) }
   }
-  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> OPERASIONAL OUTLET</div><h1>Pesanan</h1><p>Buat order baru dan perbarui tahap pengerjaan laundry.</p><form className="data-form order-form" onSubmit={create}><label>Pelanggan<select required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Pilih pelanggan</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Layanan<select required value={serviceId} onChange={e => setServiceId(e.target.value)}><option value="">Pilih layanan aktif</option>{services.filter(s => s.active).map(s => <option key={s.id} value={s.id}>{s.name} · {money(s.price)}/{s.unit}</option>)}</select></label><label>Jumlah ({selected?.unit || 'unit'})<input required min="0.01" max="10000" step={selected?.unit === 'item' || selected?.unit === 'pasang' ? '1' : '0.01'} type="number" value={amount} onChange={e => setAmount(e.target.value)}/></label><label>Catatan<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy || !customers.length || !services.some(s => s.active)}>＋ Buat pesanan · {money(total)}</button></form>{(!customers.length || !services.some(s => s.active)) && <DataNotice text={!services.some(s => s.active) ? 'Owner perlu menambahkan layanan aktif di menu Layanan.' : 'Tambahkan pelanggan terlebih dahulu di menu Pelanggan.'}/ >}{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{orders.map(order => <article className="order-row" key={order.id}><div className="record-main"><strong>{order.customerName} <span className="order-number">#{order.id.slice(0, 6).toUpperCase()}</span></strong><span>{order.serviceName} · {order.weightKg ?? order.quantity ?? 1} {order.serviceUnit || (order.weightKg !== undefined ? 'kg' : 'item')} · {money(order.total)}</span></div><select aria-label={`Status ${order.customerName}`} className={`status-select status-${order.status}`} disabled={busy} value={order.status} onChange={e => void changeStatus(order, e.target.value)}>{(order.workflowSteps?.length ? order.workflowSteps.map(step => [step, step] as [string,string]) : Object.entries(statusNames)).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><span className={`record-tag ${order.paid ? 'good' : 'muted'}`}>{order.paid ? 'Lunas' : 'Belum lunas'}</span><button className="secondary-button" disabled={busy} onClick={() => void togglePaid(order)}>{order.paid ? 'Batalkan lunas' : 'Tandai lunas'}</button><button className="secondary-button" disabled={busy} onClick={() => beginEditOrder(order)}>Edit detail</button>{editingOrderId === order.id && <form className="data-form order-form" onSubmit={event => void saveOrderEdit(event, order)}><label>Pelanggan<select required value={editCustomerId} onChange={e => setEditCustomerId(e.target.value)}>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Jumlah ({order.serviceUnit || (order.weightKg !== undefined ? 'kg' : 'item')})<input required min="0.01" max="10000" step={order.serviceUnit === 'item' || order.serviceUnit === 'pasang' ? '1' : '0.01'} type="number" value={editAmount} onChange={e => setEditAmount(e.target.value)}/></label><label>Catatan pesanan<input maxLength={500} value={editNotes} onChange={e => setEditNotes(e.target.value)} placeholder="Opsional"/></label><div><strong>Total baru {money(Math.round((services.find(s => s.id === order.serviceId)?.price || 0) * Number(editAmount)))}</strong></div><button className="primary-button" disabled={busy}>Simpan perubahan</button><button type="button" className="secondary-button" disabled={busy} onClick={cancelEditOrder}>Batal edit</button></form>}</article>)}</div></section>
+  return <section className="section-placeholder"><div className="eyebrow"><span className="eyebrow-dot"/> OPERASIONAL OUTLET</div><h1>Pesanan</h1><p>Buat order baru dan perbarui tahap pengerjaan laundry.</p><form className="data-form order-form" onSubmit={create}><label>Pelanggan<select required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Pilih pelanggan</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Layanan<select required value={serviceId} onChange={e => setServiceId(e.target.value)}><option value="">Pilih layanan aktif</option>{services.filter(s => s.active).map(s => <option key={s.id} value={s.id}>{s.name} · {money(s.price)}/{s.unit}</option>)}</select></label><label>Jumlah ({selected?.unit || 'unit'})<input required min="0.01" max="10000" step={selected?.unit === 'item' || selected?.unit === 'pasang' ? '1' : '0.01'} type="number" value={amount} onChange={e => setAmount(e.target.value)}/></label><label>Catatan<input maxLength={500} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Opsional"/></label><button className="primary-button" disabled={busy || !customers.length || !services.some(s => s.active)}>＋ Buat pesanan · {money(total)}</button></form>{(!customers.length || !services.some(s => s.active)) && <DataNotice text={!services.some(s => s.active) ? 'Owner perlu menambahkan layanan aktif di menu Layanan.' : 'Tambahkan pelanggan terlebih dahulu di menu Pelanggan.'}/ >}{notice && <DataNotice text={notice} error={error}/>}<div className="records-list">{orders.map(order => <article className="order-row" key={order.id}><div className="record-main"><strong>{order.customerName} <span className="order-number">#{order.id.slice(0, 6).toUpperCase()}</span></strong><span>{order.serviceName} · {order.weightKg ?? order.quantity ?? 1} {order.serviceUnit || (order.weightKg !== undefined ? 'kg' : 'item')} · {money(order.total)}</span></div><select aria-label={`Status ${order.customerName}`} className={`status-select status-${order.status}`} disabled={busy} value={order.status} onChange={e => void changeStatus(order, e.target.value)}>{(order.workflowSteps?.length ? order.workflowSteps.map(step => [step, step] as [string,string]) : Object.entries(statusNames)).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><span className={`record-tag ${order.paid ? 'good' : 'muted'}`}>{order.paid ? 'Lunas' : 'Belum lunas'}</span>{!order.paid && <button className="secondary-button" disabled={busy} onClick={() => void togglePaid(order)}>Tandai lunas</button>}{role === 'owner' && !order.paid && <button className="secondary-button" disabled={busy} onClick={() => beginEditOrder(order)}>Edit detail</button>}{role === 'owner' && order.paid && <button className="secondary-button" disabled={busy} onClick={() => beginAdjustment(order)}>Penyesuaian pembayaran</button>}{editingOrderId === order.id && role === 'owner' && !order.paid && <form className="data-form order-form" onSubmit={event => void saveOrderEdit(event, order)}><label>Pelanggan<select required value={editCustomerId} onChange={e => setEditCustomerId(e.target.value)}>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'tanpa nomor'}</option>)}</select></label><label>Jumlah ({order.serviceUnit || (order.weightKg !== undefined ? 'kg' : 'item')})<input required min="0.01" max="10000" step={order.serviceUnit === 'item' || order.serviceUnit === 'pasang' ? '1' : '0.01'} type="number" value={editAmount} onChange={e => setEditAmount(e.target.value)}/></label><label>Catatan pesanan<input maxLength={500} value={editNotes} onChange={e => setEditNotes(e.target.value)} placeholder="Opsional"/></label><div><strong>Total baru {money(Math.round((services.find(s => s.id === order.serviceId)?.price || 0) * Number(editAmount)))}</strong></div><button className="primary-button" disabled={busy}>Simpan perubahan</button><button type="button" className="secondary-button" disabled={busy} onClick={cancelEditOrder}>Batal edit</button></form>}{adjustingOrderId === order.id && role === 'owner' && order.paid && <form className="data-form order-form" onSubmit={event => void saveAdjustment(event, order)}><label>Jenis penyesuaian<select value={adjustmentKind} onChange={e => setAdjustmentKind(e.target.value as OrderAdjustment['kind'])}><option value="additional_income">Penerimaan tambahan diterima</option><option value="refund">Pengembalian dana dibayar</option></select></label><label>Jumlah (Rp)<input required min="1" max="100000000" step="1" type="number" value={adjustmentAmount} onChange={e => setAdjustmentAmount(e.target.value)} placeholder="Contoh: 7500"/></label><label>Alasan koreksi<input required maxLength={240} value={adjustmentReason} onChange={e => setAdjustmentReason(e.target.value)} placeholder="Jelaskan alasan dan bukti transaksi"/></label><p className="adjustment-help">Catat penerimaan tambahan setelah benar-benar diterima, atau pengembalian setelah benar-benar dibayar.</p><button className="primary-button" disabled={busy}>Simpan penyesuaian pembayaran</button><button type="button" className="secondary-button" disabled={busy} onClick={cancelAdjustment}>Batal</button></form>}</article>)}</div></section>
 }
 
 export function TeamActivity() {
@@ -452,6 +477,7 @@ export function FinancialReport() {
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
   const [orders, setOrders] = useState<Order[]>([])
   const [expenses, setExpenses] = useState<Expense[]>([])
+  const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([])
   const [payrollEntries, setPayrollEntries] = useState<PayrollEntry[]>([])
   const [notice, setNotice] = useState('Memuat laporan keuangan…')
   const [error, setError] = useState(false)
@@ -472,27 +498,37 @@ export function FinancialReport() {
       legacyOrders = result.docs.map(item => ({ id: item.id, ...item.data() } as Order)).filter(order => order.paid && !order.paidAt); refreshOrders()
     }, () => { setNotice('Data pesanan lama untuk laporan gagal dimuat.'); setError(true) })
     const stopExpenses = onSnapshot(query(collection(db, 'expenses'), where('createdAt', '>=', start), where('createdAt', '<', end)), result => setExpenses(result.docs.map(item => ({ id: item.id, ...item.data() } as Expense))), () => { setNotice('Pengeluaran untuk laporan gagal dimuat.'); setError(true) })
+    const stopAdjustments = onSnapshot(query(collection(db, 'orderAdjustments'), where('createdAt', '>=', start), where('createdAt', '<', end)), result => setAdjustments(result.docs.map(item => ({ id: item.id, ...item.data() } as OrderAdjustment))), () => { setNotice('Penyesuaian pembayaran gagal dimuat.'); setError(true) })
     const stopPayroll = onSnapshot(query(collection(db, 'payrollEntries'), where('paidAt', '>=', start), where('paidAt', '<', end)), result => setPayrollEntries(result.docs.map(item => ({ id: item.id, ...item.data() } as PayrollEntry)).filter(item => item.status === 'paid')), () => { setNotice('Pembayaran gaji untuk laporan gagal dimuat.'); setError(true) })
-    return () => { stopPaid(); stopLegacy(); stopExpenses(); stopPayroll() }
+    return () => { stopPaid(); stopLegacy(); stopExpenses(); stopAdjustments(); stopPayroll() }
   }, [month])
   const [year, monthNumber] = month.split('-').map(Number)
   const start = new Date(year, monthNumber - 1, 1).getTime()
   const end = new Date(year, monthNumber, 1).getTime()
   const paidOrders = orders.filter(order => order.paid && (() => { const time = (order.paidAt || order.createdAt)?.toDate().getTime() || 0; return time >= start && time < end })())
   const monthlyExpenses = expenses.filter(item => { const time = item.createdAt?.toDate().getTime() || 0; return time >= start && time < end })
+  const monthlyAdjustments = adjustments.filter(item => { const time = item.createdAt?.toDate().getTime() || 0; return time >= start && time < end })
   const paidPayroll = payrollEntries.filter(item => item.status === 'paid' && (() => { const time = item.paidAt?.toDate().getTime() || 0; return time >= start && time < end })())
-  const income = paidOrders.reduce((sum, item) => sum + item.total, 0)
-  const expenseTotal = monthlyExpenses.reduce((sum, item) => sum + item.amount, 0) + paidPayroll.reduce((sum, item) => sum + item.netPay, 0)
+  const additionalIncome = monthlyAdjustments.filter(item => item.kind === 'additional_income')
+  const refunds = monthlyAdjustments.filter(item => item.kind === 'refund')
+  const income = paidOrders.reduce((sum, item) => sum + item.total, 0) + additionalIncome.reduce((sum, item) => sum + item.amount, 0)
+  const expenseTotal = monthlyExpenses.reduce((sum, item) => sum + item.amount, 0) + refunds.reduce((sum, item) => sum + item.amount, 0) + paidPayroll.reduce((sum, item) => sum + item.netPay, 0)
   const difference = income - expenseTotal
   const grouped = monthlyExpenses.reduce<Record<string, number>>((result, item) => { result[item.category] = (result[item.category] || 0) + item.amount; return result }, {})
+  if (refunds.length) grouped['Pengembalian dana'] = refunds.reduce((sum, item) => sum + item.amount, 0)
   paidPayroll.forEach(item => { grouped.Gaji = (grouped.Gaji || 0) + item.netPay })
-  const categoryCount = (category: string) => monthlyExpenses.filter(item => item.category === category).length + (category === 'Gaji' ? paidPayroll.length : 0)
+  const categoryCount = (category: string) => monthlyExpenses.filter(item => item.category === category).length + (category === 'Gaji' ? paidPayroll.length : category === 'Pengembalian dana' ? refunds.length : 0)
   const dateLabel = (date?: FirestoreTimestamp) => date ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date.toDate()) : 'Tanggal tidak tercatat'
   const orderedPaidOrders = [...paidOrders].sort((a, b) => ((b.paidAt || b.createdAt)?.toMillis() || 0) - ((a.paidAt || a.createdAt)?.toMillis() || 0))
   const orderedExpenses = [...monthlyExpenses].sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0))
   const reportExpenses = [
     ...orderedExpenses.map(item => ({ id: item.id, category: item.category, description: item.description, actorName: item.actorName, amount: item.amount, createdAt: item.createdAt, detail: '' })),
+    ...refunds.map(item => ({ id: item.id, category: 'Pengembalian dana', description: `Pesanan #${item.orderCode} · ${item.reason}`, actorName: item.actorName, amount: item.amount, createdAt: item.createdAt, detail: item.customerName })),
     ...paidPayroll.map(item => ({ id: `payroll-${item.id}`, category: 'Gaji', description: `${item.employeeName} · ${item.period}`, actorName: 'Pembayaran melalui Penggajian', amount: item.netPay, createdAt: item.paidAt, detail: item.items.map(line => `${line.name} ${line.direction === 'deduction' ? '−' : '+'}${money(line.amount)}`).join(' · ') })),
+  ].sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0))
+  const reportIncome = [
+    ...orderedPaidOrders.map(order => ({ id: order.id, code: order.id.slice(0, 6).toUpperCase(), description: `${order.customerName} · ${order.serviceName}`, actorName: '', amount: order.total, createdAt: order.paidAt || order.createdAt })),
+    ...additionalIncome.map(item => ({ id: item.id, code: '', description: `Pesanan #${item.orderCode} · ${item.reason}`, actorName: item.actorName, amount: item.amount, createdAt: item.createdAt })),
   ].sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0))
   return <section className="section-placeholder">
     <div className="eyebrow"><span className="eyebrow-dot"/> LAPORAN OWNER</div>
@@ -500,10 +536,10 @@ export function FinancialReport() {
     <p>Rincian pemasukan pembayaran lunas, pengeluaran operasional, dan selisih untuk periode pilihan.</p>
     <div className="report-toolbar"><label>Bulan laporan<input type="month" value={month} onChange={event => setMonth(event.target.value)}/></label><span className="activity-live-note"><span className="live-dot"/> Data Firestore realtime</span></div>
     {notice && <DataNotice text={notice} error={error}/>}
-    <section className="finance-grid"><Metric title="Pemasukan" value={money(income)} suffix={`${paidOrders.length} pembayaran`} icon="↗" tone="green" note="Order berstatus lunas"/><Metric title="Pengeluaran" value={money(expenseTotal)} suffix={`${monthlyExpenses.length + paidPayroll.length} catatan`} icon="↘" tone="orange" note="Operasional dan gaji dibayar"/><Metric title="Selisih" value={money(difference)} suffix={difference >= 0 ? 'surplus' : 'defisit'} icon="＝" tone={difference >= 0 ? 'purple' : 'orange'} note="Pemasukan dikurangi pengeluaran"/></section>
+    <section className="finance-grid"><Metric title="Pemasukan" value={money(income)} suffix={`${paidOrders.length + additionalIncome.length} transaksi`} icon="↗" tone="green" note="Order lunas dan penerimaan tambahan"/><Metric title="Pengeluaran" value={money(expenseTotal)} suffix={`${monthlyExpenses.length + refunds.length + paidPayroll.length} catatan`} icon="↘" tone="orange" note="Operasional, refund, dan gaji dibayar"/><Metric title="Selisih" value={money(difference)} suffix={difference >= 0 ? 'surplus' : 'defisit'} icon="＝" tone={difference >= 0 ? 'purple' : 'orange'} note="Pemasukan dikurangi pengeluaran"/></section>
     <div className="panel finance-detail">
       <div className="panel-heading"><div><h2>Rincian pemasukan</h2><p>Pembayaran lunas untuk periode terpilih</p></div></div>
-      {orderedPaidOrders.length ? <div className="records-list">{orderedPaidOrders.map(order => <article className="record-row report-transaction-row" key={order.id}><div className="record-main"><strong>#{order.id.slice(0, 6).toUpperCase()} · {order.customerName}</strong><span>{order.serviceName} · Dibayar {dateLabel(order.paidAt || order.createdAt)}</span></div><strong className="income-amount">+ {money(order.total)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pemasukan pada bulan ini'}</strong><span>Pembayaran lunas akan tampil di sini.</span></div>}
+      {reportIncome.length ? <div className="records-list">{reportIncome.map(item => <article className="record-row report-transaction-row" key={item.id}><div className="record-main"><strong>{item.code ? `#${item.code} · ` : ''}{item.description}</strong><span>{item.actorName ? `Dicatat oleh ${item.actorName} · ` : ''}Dibayar {dateLabel(item.createdAt)}</span></div><strong className="income-amount">+ {money(item.amount)}</strong></article>)}</div> : <div className="empty-state"><strong>{notice ? 'Memuat laporan…' : 'Belum ada pemasukan pada bulan ini'}</strong><span>Pembayaran lunas akan tampil di sini.</span></div>}
     </div>
     <div className="panel finance-detail">
       <div className="panel-heading"><div><h2>Rincian pengeluaran</h2><p>Setiap biaya beserta pencatat dan waktunya</p></div></div>

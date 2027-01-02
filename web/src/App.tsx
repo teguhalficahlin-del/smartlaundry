@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { GoogleAuthProvider, getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, type AuthError, type User } from 'firebase/auth'
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
 import { auth, app, firebaseConfigured } from './firebase'
 
 type Role = 'owner' | 'employee'
@@ -147,23 +147,12 @@ function App() {
 function Login() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!auth) return
-    let mounted = true
-    void getRedirectResult(auth).catch((reason: AuthError) => {
-      if (mounted) setError(loginErrorMessage(reason))
-    })
-    return () => { mounted = false }
-  }, [])
   async function submit() {
     const currentAuth = auth; if (!currentAuth) return
     setBusy(true); setError('')
     try {
       const provider = new GoogleAuthProvider()
-      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
-        || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024)
-      if (isMobile) await signInWithRedirect(currentAuth, provider)
-      else await signInWithPopup(currentAuth, provider)
+      await signInWithPopup(currentAuth, provider)
     }
     catch (reason) { setError(loginErrorMessage(reason)) }
     finally { setBusy(false) }
@@ -176,7 +165,7 @@ function loginErrorMessage(reason: unknown) {
     ? String((reason as { code: unknown }).code)
     : ''
   if (code === 'auth/unauthorized-domain') return 'Domain aplikasi belum diizinkan di Firebase Authentication.'
-  if (code === 'auth/popup-blocked') return 'Browser memblokir jendela login. Izinkan popup atau coba melalui Chrome.'
+  if (code === 'auth/popup-blocked') return 'Browser memblokir jendela login. Buka LaundryLaris langsung di Chrome, lalu tekan tombol Google sekali lagi.'
   if (code === 'auth/popup-closed-by-user') return 'Jendela login ditutup sebelum proses selesai. Silakan coba lagi.'
   if (code === 'auth/network-request-failed') return 'Koneksi terputus saat login. Periksa internet lalu coba lagi.'
   return code ? `Login Google gagal (${code}). Silakan coba lagi.` : 'Login Google belum berhasil. Periksa koneksi lalu coba lagi.'

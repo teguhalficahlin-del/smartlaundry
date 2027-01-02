@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth'
+import { GoogleAuthProvider, getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, type AuthError, type User } from 'firebase/auth'
 import { auth, app, firebaseConfigured } from './firebase'
 
 type Role = 'owner' | 'employee'
@@ -147,14 +147,39 @@ function App() {
 function Login() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!auth) return
+    let mounted = true
+    void getRedirectResult(auth).catch((reason: AuthError) => {
+      if (mounted) setError(loginErrorMessage(reason))
+    })
+    return () => { mounted = false }
+  }, [])
   async function submit() {
     const currentAuth = auth; if (!currentAuth) return
     setBusy(true); setError('')
-    try { await signInWithPopup(currentAuth, new GoogleAuthProvider()) }
-    catch { setError('Login Google belum berhasil. Pastikan popup diizinkan, lalu coba lagi.') }
+    try {
+      const provider = new GoogleAuthProvider()
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+        || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024)
+      if (isMobile) await signInWithRedirect(currentAuth, provider)
+      else await signInWithPopup(currentAuth, provider)
+    }
+    catch (reason) { setError(loginErrorMessage(reason)) }
     finally { setBusy(false) }
   }
   return <main className="login-screen"><section className="login-card"><div className="login-brand"><span className="brand-mark">L<span>✳</span></span><span className="brand-copy"><strong>LaundryLaris</strong><small>OPERASIONAL OUTLET</small></span></div><div className="eyebrow"><span className="eyebrow-dot"/> AKSES OUTLET</div><h1>Selamat datang</h1><p>Masuk menggunakan akun Google. Akses karyawan harus disetujui owner.</p>{error && <div className="form-error" role="alert">{error}</div>}<button className="google-button" disabled={busy} onClick={submit}><span className="google-g">G</span>{busy ? 'Menghubungkan Google…' : 'Lanjutkan dengan Google'}</button><small className="login-foot">Akun baru menunggu persetujuan owner sebelum dapat membuka data outlet.</small></section></main>
+}
+
+function loginErrorMessage(reason: unknown) {
+  const code = typeof reason === 'object' && reason !== null && 'code' in reason
+    ? String((reason as { code: unknown }).code)
+    : ''
+  if (code === 'auth/unauthorized-domain') return 'Domain aplikasi belum diizinkan di Firebase Authentication.'
+  if (code === 'auth/popup-blocked') return 'Browser memblokir jendela login. Izinkan popup atau coba melalui Chrome.'
+  if (code === 'auth/popup-closed-by-user') return 'Jendela login ditutup sebelum proses selesai. Silakan coba lagi.'
+  if (code === 'auth/network-request-failed') return 'Koneksi terputus saat login. Periksa internet lalu coba lagi.'
+  return code ? `Login Google gagal (${code}). Silakan coba lagi.` : 'Login Google belum berhasil. Periksa koneksi lalu coba lagi.'
 }
 
 function AccessMessage({ title, text, onAction, action }: { title: string; text: string; onAction?: () => void; action?: string }) {

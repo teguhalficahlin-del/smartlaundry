@@ -1,4 +1,4 @@
-name: Deploy SmartLaundry to GitHub Pages
+name: Deploy LaundryLaris to GitHub Pages
 
 on:
   push:

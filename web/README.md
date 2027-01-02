@@ -1,6 +1,6 @@
-# SmartLaundry Web
+# LaundryLaris Web
 
-Frontend awal SmartLaundry menggunakan React, TypeScript, dan Vite. Folder ini menjadi fondasi UI responsif untuk owner dan staf outlet.
+Frontend awal LaundryLaris menggunakan React, TypeScript, dan Vite. Folder ini menjadi fondasi UI responsif untuk owner dan staf outlet.
 
 ## Menjalankan secara lokal
 
@@ -9,12 +9,12 @@ Frontend awal SmartLaundry menggunakan React, TypeScript, dan Vite. Folder ini m
 3. Jalankan `npm install`.
 4. Jalankan `npm run dev`.
 
-Project Firebase memiliki aplikasi web `SmartLaundry Web`. Firestore dan Authentication belum diaktifkan atau dikonfigurasi. Modul pesanan, pelanggan, layanan, dan laporan belum menyimpan data.
+Entri aplikasi web di Firebase Console masih bernama `SmartLaundry Web`. Nama yang tampil kepada pengguna di aplikasi web adalah LaundryLaris.
 
 ## Catatan lingkungan
 
 Konfigurasi Firebase web adalah konfigurasi klien. `.env.local` tidak boleh dikomit. Keamanan data tetap harus ditegakkan melalui Firebase Security Rules, App Check, dan konfigurasi autentikasi sebelum data nyata dipakai.
-# SmartLaundry
+# LaundryLaris
 
 Web app untuk satu outlet laundry dengan autentikasi Firebase, peran owner dan karyawan, dan Firestore Standard.
 
